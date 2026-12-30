@@ -1,0 +1,1240 @@
+// EAEngineSim: real-time four-stroke engine simulation.
+// One audio sample = one simulation step. Nothing here plays a recording: the sound is the
+// pressure that leaves the pipes.
+//
+//   cylinders   single-zone thermodynamics with temperature-dependent heat capacity
+//   valves      compressible orifice flow, solved together with the wave arriving in the pipe
+//   pipes       1D compressible Euler equations, finite volumes, MUSCL-Hancock + HLL
+//   volumes     plenum, airbox, collectors and silencers as filling-and-emptying volumes
+//   burn        Wiebe heat release, Livengood-Wu knock integral, ignition delay for diesel
+//   boost       turbocharger with shaft inertia and surge, roots, centrifugal
+//
+// Copyright (c) 2026 Gabriele Vierti. MIT licence.
+#include "eaenginesim.h"
+#include "fastmath.h"
+#include "params.h"
+#include "simd.h"
+
+#ifndef EAES_VISUALS
+#define EAES_VISUALS 0      // 1 keeps the data that the web page draws (pressure waves, one full cycle)
+#endif
+
+static const float PI = 3.14159265f;
+static const float TAU = 6.28318531f;
+static const float R = 287.0f;          // J/kg/K, used for every gas
+static const float CV0 = 678.0f;        // cylinder gas: cv(T) = CV0 + CVB*T
+static const float CVB = 0.15f;
+
+enum {
+#define X(n, d) P_##n,
+  EAES_PARAMS
+#undef X
+  P_COUNT
+};
+static const char* const P_NAMES[P_COUNT] = {
+#define X(n, d) #n,
+  EAES_PARAMS
+#undef X
+};
+static const float P_DEF[P_COUNT] = {
+#define X(n, d) (float)(d),
+  EAES_PARAMS
+#undef X
+};
+#define PV(n) P[P_##n]
+
+#define TELEMETRY \
+  X(rpm) X(theta) X(torque) X(power) X(map) X(boost) X(lambda) X(adv) X(ca50) X(retard) X(knock) X(pmax) \
+  X(imep) X(bmep) X(fmep) X(ve) X(egt) X(air) X(fuelFlow) X(bsfc) X(residual) X(turboRpm) X(wastegate) \
+  X(speed) X(gear) X(running) X(cut) X(pop) X(collP) X(collT) X(misfire) X(cycles) X(thr) X(tInst) X(clutch) X(ampEx) X(ampIn) X(ampMe) X(clutchTq) X(clutchMax) X(lock) X(shake) X(shifting)
+enum {
+#define X(n) T_##n,
+  TELEMETRY
+#undef X
+  T_COUNT
+};
+static const char* const T_NAMES[T_COUNT] = {
+#define X(n) #n,
+  TELEMETRY
+#undef X
+};
+#define TV(n) T_[T_##n]
+
+// ---------------------------------------------------------------- limits
+enum { MAXCYL = 16, MAXPIPE = 72, MAXCELL = 2048, MAXRES = 40, MAXN = 512, TAB = 1440 };
+
+struct CylIn { float bank, fire, line, group; };       // written by the host
+
+// ---------------------------------------------------------------- volumes
+struct Res {
+  float V, m, E, g;      // g = gamma
+  float p, T;
+  float dm, dE;
+  int fixed, junc;       // fixed: the atmosphere; junc: a point where pipes meet, without volume of its own
+  float jn, jd, jm, jh;
+  inline void prim() { if (!fixed && !junc) { p = (g - 1) * E / V; T = p * V / (m * R); } }
+  void set(float V_, float p_, float T_, float g_) { V = V_; g = g_; p = p_; T = T_; m = p * V / (R * T); E = p * V / (g - 1); dm = dE = 0; fixed = junc = 0; }
+};
+
+// ---------------------------------------------------------------- pipes
+enum { BC_RES, BC_CYLIN, BC_CYLEX };
+struct End {
+  int kind, idx;         // reservoir or cylinder
+  float cda;             // effective opening towards the reservoir
+  float throttled;       // 1 when the opening follows the throttle (individual throttle bodies)
+  int radiates;          // open to the outside: makes sound
+  float lp, lpk;         // radiation filter
+  float lp0, lp1;        // at a junction: speed at zero pressure, and speed per pascal
+  float q, qPrev, qSlow; // volume flow leaving the mouth, and its average
+  float A;
+  float Fm, Fp, Fe, mdot, v, pb;
+};
+struct Pipe {
+  int off, n;
+  float dx, L, g, cp, Tw, T0, d0, d1, fric, absorb, lin, htc;      // absorb: damps high notes; lin: a resistance that does not depend on loudness
+  End e[2];
+  int type, owner;       // 0 runner, 1 primary, 2 secondary, 3 collector, 4 mid, 5 tail, 6 intake duct, 7 crossover, 8 silencer neck
+};
+// ---------------------------------------------------------------- cylinders
+struct Cyl {
+  float ma, mf, mb, U, V, p, T;
+  float mdIn, mdEx;                 // into the cylinder / out of the cylinder
+  float dmIn, dUin;                 // accumulators
+  float bufM, bufB, bufF;           // exhaust gas pushed back into the runner
+  float prevB;
+  int fired, burning, armed; float sp, dur, mfb, mab, xb, beta, dur2, clack;
+  float ki, pIvc, TIvc; int knocked;
+  float pk, w, wCyc, airCyc, fuelCyc, residual, egtM, egtE, ca50, burnAdj, heat;
+  int inPipe, exPipe; float offs, odd; int line;
+  float delay; int spark; float injM;
+  float liftIn, liftEx;
+};
+enum { SC_P, SC_VOL, SC_LI, SC_LE, SC_PIN, SC_PEX, SC_MIN, SC_MEX, SC_T, SC_XB, SC_N };
+enum { SNB = 120, SNC = 1400 };
+// mechanical noise resonators
+// a shelf: lifts everything above fc by some decibels
+struct Shelf {
+  float b0, b1, b2, a1, a2, z1, z2;
+  void set(float fc, float dB, float sr) {
+    float A = f_exp2(dB / 40 * 3.3219281f), w = TAU * f_min(fc, sr * 0.42f) / sr, c = f_sin(w + PI * 0.5f), al = f_sin(w) * 0.5f / 0.8f, q = 2 * f_sqrt(A) * al, a0 = (A + 1) - (A - 1) * c + q;
+    b0 = A * ((A + 1) + (A - 1) * c + q) / a0; b1 = -2 * A * ((A - 1) + (A + 1) * c) / a0; b2 = A * ((A + 1) + (A - 1) * c - q) / a0; a1 = 2 * ((A - 1) - (A + 1) * c) / a0; a2 = ((A + 1) - (A - 1) * c - q) / a0; z1 = z2 = 0;
+  }
+  inline float run(float x) { float y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return y; }
+};
+struct Bp { float b0, a1, a2, z1, z2;
+  void set(float f, float q, float sr) {
+    if (f > 0.42f * sr) { b0 = a1 = a2 = 0; return; }          // above what this rate can hold: silent (it would be unstable)
+    float w = TAU * f / sr, al = f_sin(w) / (2 * q), a0 = 1 + al; b0 = al / a0; a1 = -2 * f_cos(w) / a0; a2 = (1 - al) / a0; }
+  inline float run(float x) { float y = b0 * x + z1; z1 = -a1 * y + z2; z2 = -b0 * x - a2 * y; return y; } };
+// ---------------------------------------------------------------- helpers
+static inline float cylT(float e) { return (-CV0 + f_sqrt(CV0 * CV0 + 2 * CVB * e)) / CVB; }
+static inline float cylE(float T) { return T * (CV0 + 0.5f * CVB * T); }
+
+// Mass flow between two volumes through an opening (positive a -> b)
+static inline float orifice(float cda, float pa, float Ta, float pb, float Tb, float g) {
+  float s = 1; if (pb > pa) { float t = pa; pa = pb; pb = t; Ta = Tb; s = -1; }
+  float r = f_max(pb / pa, 0.53f), dp = pa * (1 - r);
+  float m = cda * f_sqrt(2 * pa / (R * Ta) * r) * dp / f_sqrt(dp + 40.0f);
+  (void)g; return s * m;
+}
+// fast-math removes ordinary NaN checks, so look at the exponent bits
+static inline int broken(float x) { f_bits v; v.f = x; return ((v.i >> 23) & 255) == 255; }
+static inline float tabAt(const float* t, float a) { float x = a * (TAB / 720.0f); int i = (int)x; float f = x - i; return t[i] + (t[i + 1] - t[i]) * f; }
+// Compressor head against flow: rises from surge, stays flat, then falls towards choke.
+static float compressorPsi(float phi, float surge) {
+  // stall branch below 0.08: only with the throttle shut, where the flutter belongs. A turbo that fits its engine never surges at full load.
+  float hi = 0.69f - 0.1f * f_clamp(phi, 0, 0.2f);
+  if (phi > 0.2f) { float y = f_min(phi, 0.6f) / 0.1f - 1; hi = 0.67f - 0.17f * (2 - (1 + 1.5f * y - 0.5f * y * y * y)); }
+  if (surge <= 0 || phi >= 0.08f) return hi + (phi < 0 ? -4 * phi : 0);
+  float y = phi / 0.04f - 1, lo = phi < 0 ? 0.34f + 8 * phi * phi : 0.34f + 0.165f * (1 + 1.5f * y - 0.5f * y * y * y);
+  return hi + (lo - hi) * surge;
+}
+
+static inline float wrap(float x) { while (x >= TAU) x -= TAU; return x; }
+
+// a two-pole filter whose pitch can move at every sample
+struct Svf { float a, b; inline float bp(float x, float w, float d) { b += w * a; a += w * (x - b - d * a); return a; } inline float lp(float x, float w, float d) { bp(x, w, d); return b; } };
+
+struct Engine {
+float P[P_COUNT];
+float T_[T_COUNT];
+CylIn cylIn[MAXCYL];
+Res res[MAXRES];
+int nres;
+Pipe pipe[MAXPIPE];
+int nj, nje, jRes[MAXRES], jeP[2 * MAXPIPE], jeS[2 * MAXPIPE];      // junctions and the pipe ends they join
+int npipe, ncell, cellSplit, pipeSplit, order[MAXPIPE];
+// one value per cell, all pipes in a row: intake pipes first, exhaust pipes after cellSplit
+alignas(64) float rho[MAXCELL], vel[MAXCELL], prs[MAXCELL];
+alignas(64) float inner[MAXCELL], hx[MAXCELL], kx[MAXCELL], fricC[MAXCELL], heatC[MAXCELL], wallC[MAXCELL], areaF[MAXCELL];
+alignas(64) float F0[MAXCELL], F1[MAXCELL], F2[MAXCELL];
+
+Cyl cyl[MAXCYL];
+int ncyl;
+
+float tabV[TAB + 2], tabIn[2][TAB + 2], tabEx[2][TAB + 2], tabLi[2][TAB + 2], tabLe[2][TAB + 2];
+float Vd, Vc, Ap, sr, dt;
+
+// ---------------------------------------------------------------- state
+double theta;               // crank angle in degrees, 0..720
+float omega;                // rad/s
+float wheelV;               // vehicle speed m/s
+float idleAir, idleInt, thrEff, thrTo, thrK, thrCmd;       // thrTo: where the throttle is going, thrEff: where it is now
+float nzS;                  // keeps the loudness of a hiss the same at every simulation rate
+float knockRet, turboW[2], compM[2], wgPos[2], wgInt[2], wgSee[2], wgSlow[2], bovOpen;
+int cut, cutFuel, running, overrun, limOn, limBang; float limT, limRet, limSkip, limAcc, limThr; float idleArea, rpmF;
+float fuelPoolF[2], fuelPoolA[2], popE[2], popT[2], popFlash;
+float cycW, cycAng, cycAir, cycFuel, cycEgtE, cycEgtM, cycPk, cycFr, cycKnock, cycTime, cycMis;
+Rng rng;
+int rAtm, rBox, rChg, rPlen, rColl[2], rMid[2], rMuf[2], rTur[2], nLine;
+int ductPipe, pipCol[2], pipMid[2], popPipe[2], popC0[2], popCn[2];
+float shiftT, syncT, slipT; int curGear, wantGear, syncTo;      // syncTo: after a change the engine must fall (+1) or rise (-1) to the new speed
+float outEx[2][MAXN], outIn[MAXN], outMe[MAXN], outBo[MAXN];
+float drvW, drvA, clutchCap, clutchT, clutchPhi, lockF, shake;     // gearbox side: speed, its rate of change, torque through the clutch, twist of its springs, how much it holds
+float meP[2], meN;
+// turbo and supercharger: phase, breath, tones, rush of air, surge
+float boSoft[2], boSk, boPh[2], boN[2][2], boG[2][6], boAir[2], boF[2], boSlow[2], boM[2], boJ[2], boBk[2], boBase, boEven, boNow, boW0[2], boTop, boPush, lvSq, lvHold, boFlow, boK, boNk, bovN, bovLp; Svf boW[2], boX[2], bovA;
+float lastTorque;
+float fuelLHV, fuelAFR, fuelHv, fuelRON, fuelBurn;
+float vibr;
+
+// scope: one cycle of cylinder 1, one value per degree
+#if EAES_VISUALS
+float scope[SC_N][720];
+
+// pressure in every pipe cell, 120 times per engine cycle: lets the page show the waves
+float snap[SNB][SNC]; int snapBin, snapCells, blind;      // blind 1: nobody is looking, do not collect
+#endif
+
+Bp bpm[6];
+// diesel: the modes of the metal, the contacts of one cycle, what is still ringing
+enum { DM = 10, DC = 80 };
+Bp dMode[DM]; float dAt[DC], dHow[DC], dWhere[DC], dBus[2], dHit[2], dRing, dTick, dSpan; int dN, dK;
+float tick, clat, blockLp, blockHp, prevSeat[MAXCYL * 2], exNz[2], exN2[2], inLp, inNz, bovJet, bovPk, dpSum;
+float exFar[128]; unsigned farAt, farN; float farG;
+float exLine[2][64], exQ[2], exU[2], steepA, steepD, steepK, soundK, loudest; Shelf edge[3], fill[2]; int coarse;      // steep fronts and clarity
+unsigned exAt;
+
+void moveGas(int a, int b, float m) {    // m in kg/s, a -> b
+  Res &ra = res[a], &rb = res[b];
+  Res& up = m >= 0 ? ra : rb;
+  float h = m * up.g / (up.g - 1) * R * up.T;
+  ra.dm -= m; ra.dE -= h; rb.dm += m; rb.dE += h;
+}
+
+// One pipe end facing a volume at (p0, T0) through an effective opening cda.
+// Solves the orifice equation together with the characteristic that reaches the end from inside.
+void pipeEnd(End& e, const Pipe& pp, float r1, float v1, float p1, float p0, float T0) {
+  const float A = e.A, g = pp.g;
+  float c1 = f_sqrt(g * p1 / r1), Z = r1 * c1;
+  float ps = p1 - Z * v1;
+  if (e.cda < 1e-8f) {
+    e.mdot = 0; e.v = 0; e.pb = f_max(ps, 2000.0f); e.Fm = 0; e.Fe = 0; e.Fp = e.pb; return;
+  }
+  float a = f_min(e.cda / A, 1.0f);
+  if (p0 > ps) {                                     // volume -> pipe
+    float r0 = p0 / (R * T0), rr = f_clamp(f_max(ps, p1 * 0.5f) / p0, 0.53f, 1.0f);
+    float K2 = 2 * r0 * e.cda * e.cda * rr;
+    float rb = f_max(p1, 0.4f * p0) / (R * T0);
+    float Zp = Z / (rb * A), d = p0 - ps;
+    float m = 2 * d / (Zp + f_sqrt(Zp * Zp + 4 * d / K2));
+    m = f_min(m, e.cda * p0 * 0.6847f / f_sqrt(R * T0));
+    m = f_min(m, 0.95f * rb * A * f_sqrt(1.35f * R * T0));
+    float pb = ps + Zp * m, v = m / (rb * A);
+    e.mdot = m; e.v = v; e.pb = pb;
+    e.Fm = m / A; e.Fp = pb + e.Fm * v; e.Fe = e.Fm * pp.cp * T0;
+  } else {                                           // pipe -> volume
+    float z = (1 - a * a) / (a * a), d = ps - p0;
+    float v = 2 * d / (Z + f_sqrt(Z * Z + 2 * r1 * z * d));
+    v = f_min(v, 0.98f * c1);
+    float pt = p1 + 0.5f * r1 * v * v;
+    v = f_min(v, e.cda * pt * 0.6847f * c1 / (A * p1 * g) * 1.183f);
+    float pb = f_max(ps - Z * v, 2000.0f), T1 = p1 / (r1 * R);
+    e.v = -v; e.pb = pb; e.Fm = -r1 * v; e.mdot = e.Fm * A;
+    e.Fp = pb + r1 * v * v; e.Fe = e.Fm * (pp.cp * T1 + 0.5f * v * v);
+  }
+}
+
+// One MUSCL-Hancock step for a run of cells [c0, c1) that share the same gas. Many pipes lie side by side
+// in the arrays, so the loops are long and never stop at the end of a pipe: the slopes there are zero
+// ("inner" is 0) and the flux through the ends is written over afterwards.
+void stepCells(int c0, int c1, int p0, int p1, float gm) {
+  const vf g = v_set(gm), ig1 = v_set(1 / (gm - 1)), g1 = v_set(gm - 1), half = v_set(0.5f), one = v_set(1.0f), two = v_set(2.0f), zero = v_set(0.0f);
+  vf pr = one, pu = zero, pp = one, pc = one;        // left neighbour's right-hand state
+  for (int i = c0; i < c1; i += VW) {
+    vf r = v_load(rho + i), u = v_load(vel + i), p = v_load(prs + i), in = v_load(inner + i), h = v_load(hx + i);
+    vf a = r - v_load(rho + i - 1), b = v_load(rho + i + 1) - r, q = a * b, dr = in * v_if_pos(q, two * q / (a + b));
+    a = u - v_load(vel + i - 1); b = v_load(vel + i + 1) - u; q = a * b; vf du = in * v_if_pos(q, two * q / (a + b));
+    a = p - v_load(prs + i - 1); b = v_load(prs + i + 1) - p; q = a * b; vf dp = in * v_if_pos(q, two * q / (a + b));
+    vf ir = one / r;                                 // half a step in time, then both faces of each cell
+    vf R0 = r - h * (u * dr + r * du), U0 = u - h * (u * du + dp * ir), P0 = p - h * (g * p * du + u * dp);
+    vf cs = v_sqrt(g * p * ir); dr = dr * half; du = du * half; dp = dp * half;
+    vf rR = R0 - dr, uR = U0 - du, pR = P0 - dp, nr = R0 + dr, nu = U0 + du, np = P0 + dp;
+    vf rL = v_shift(pr, nr), uL = v_shift(pu, nu), pL = v_shift(pp, np), c = v_max(v_shift(pc, cs), cs);
+    pr = nr; pu = nu; pp = np; pc = cs;
+    vf SL = v_min(v_min(uL, uR) - c, zero), SR = v_max(v_max(uL, uR) + c, zero), w = one / (SR - SL), ss = SL * SR;      // HLL
+    vf mL = rL * uL, mR = rR * uR, eL = pL * ig1 + half * mL * uL, eR = pR * ig1 + half * mR * uR;
+    v_store(F0 + i, (SR * mL - SL * mR + ss * (rR - rL)) * w);
+    v_store(F1 + i, (SR * (mL * uL + pL) - SL * (mR * uR + pR) + ss * (mR - mL)) * w);
+    v_store(F2 + i, (SR * uL * (eL + pL) - SL * uR * (eR + pR) + ss * (eR - eL)) * w);
+  }
+  for (int k = p0; k < p1; k++) {
+    Pipe& q = pipe[order[k]]; const End &a = q.e[0], &b = q.e[1]; int e = q.off + q.n;
+    F0[q.off] = a.Fm; F1[q.off] = a.Fp; F2[q.off] = a.Fe; F0[e] = -b.Fm; F1[e] = b.Fp; F2[e] = -b.Fe;
+  }
+  const vf rMin = v_set(0.02f), pMin = v_set(3000.0f), uMax = v_set(950.0f), uMin = v_set(-950.0f), qMax = v_set(0.2f), Rg = v_set(R);
+  for (int i = c0; i < c1; i += VW) {
+    vf r = v_load(rho + i), u = v_load(vel + i), p = v_load(prs + i), k = v_load(kx + i), a0 = v_load(areaF + i), a1 = v_load(areaF + i + 1);
+    vf m = r * u, E = p * ig1 + half * m * u;
+    vf rn = v_max(r - k * (a1 * v_load(F0 + i + 1) - a0 * v_load(F0 + i)), rMin);
+    vf mn = m - k * (a1 * v_load(F1 + i + 1) - a0 * v_load(F1 + i) - p * (a1 - a0));
+    vf en = E - k * (a1 * v_load(F2 + i + 1) - a0 * v_load(F2 + i));
+    vf un = mn / rn, au = v_max(un, zero - un), pn = v_max(g1 * (en - half * mn * un), pMin);
+    un = v_max(v_min(un - v_load(fricC + i) * au * un, uMax), uMin);                       // wall friction
+    pn = pn + (rn * Rg * v_load(wallC + i) - pn) * v_min(v_load(heatC + i) * au, qMax);    // wall heat (Reynolds analogy)
+    v_store(rho + i, rn); v_store(vel + i, un); v_store(prs + i, pn);
+  }
+  for (int k = p0; k < p1; k++) {                    // glass wool: damps high frequencies
+    Pipe& q = pipe[order[k]]; if (q.lin > 0) { float* u = vel + q.off; for (int i = 0; i < q.n; i++) u[i] *= 1 - q.lin; }
+    if (q.absorb <= 0) continue;
+    float* u = vel + q.off; float ab = q.absorb, prev = u[0];
+    for (int i = 1; i < q.n - 1; i++) { float c = u[i]; u[i] = c + ab * (prev - 2 * c + u[i + 1]); prev = c; }
+  }
+}
+
+int addPipe(int type, int owner, float Lmm, float d0mm, float d1mm, float g, float T0, float Tw, float cellMm) {
+  Pipe& q = pipe[npipe]; int id = npipe++;
+  float L = f_max(Lmm, 10.0f) * 1e-3f, dxm = f_max(cellMm * 1e-3f, dt * (g < 1.36f ? 1480.0f : 1150.0f));
+  int n = (int)(L / dxm + 0.5f); if (n < 3) n = 3;
+  q.off = 0; q.n = n; q.L = L; q.dx = f_max(L / n, dxm); q.g = g; q.cp = g / (g - 1) * R; q.Tw = Tw; q.T0 = T0; q.absorb = q.lin = 0; q.type = type; q.owner = owner;
+  q.d0 = d0mm * 1e-3f; q.d1 = d1mm * 1e-3f; float dm = 0.5f * (q.d0 + q.d1);
+  q.fric = 0.5f * 0.03f / dm * dt; q.htc = 0.03f / (2 * dm) * dt * 1.6f;
+  for (int s = 0; s < 2; s++) { End& e = q.e[s]; e = End(); float d = s ? q.d1 : q.d0; e.A = PI * 0.25f * d * d; e.kind = BC_RES; e.idx = rAtm; e.cda = e.A; e.lpk = 0; }
+  return id;
+}
+// Gives every pipe its place in the cell arrays, once friction and connections are known.
+void placePipes() {
+  float p0 = PV(ambP) * 1e5f;
+  for (int i = 0; i < MAXCELL; i++) { rho[i] = 1.2f; prs[i] = p0; vel[i] = 0; inner[i] = 0; hx[i] = kx[i] = fricC[i] = heatC[i] = 0; wallC[i] = 300; areaF[i] = 1; F0[i] = F1[i] = F2[i] = 0; }
+  int c = 16, k = 0;                                 // a margin before the first cell, for the loads to the left
+  for (int gas = 0; gas < 2; gas++) {
+    if (gas) { c = (c + 15) & ~15; cellSplit = c; pipeSplit = k; }
+    for (int i = 0; i < npipe; i++) {
+      Pipe& q = pipe[i]; if ((q.g < 1.36f) != (gas == 1)) continue;
+      if (c + q.n + 24 > MAXCELL) q.n = 3;
+      order[k++] = i; q.off = c;
+      for (int j = 0; j <= q.n; j++) { float d = f_lerp(q.d0, q.d1, (float)j / q.n); areaF[c + j] = PI * 0.25f * d * d; }
+      for (int j = 0; j < q.n; j++) {
+        int x = c + j; rho[x] = p0 / (R * q.T0); inner[x] = j > 0 && j < q.n - 1 ? 1.0f : 0.0f; hx[x] = 0.5f * dt / q.dx; kx[x] = dt / (q.dx * 0.5f * (areaF[x] + areaF[x + 1]));
+        fricC[x] = q.fric; heatC[x] = q.htc; wallC[x] = q.Tw;
+        for (int en = 0; en < 2; en++) if (i == (en ? q.n - 1 : 0) && q.e[en].kind == BC_RES && res[q.e[en].idx].junc) fricC[x] += 0.3f * 0.5f / q.dx * dt;   // the merge costs some of the speed
+      }
+      c += q.n + 1;                                  // one idle cell between pipes
+    }
+  }
+  ncell = (c + 15) & ~15;
+}
+void connect(int p, int s, int r) { pipe[p].e[s].kind = BC_RES; pipe[p].e[s].idx = r; }
+void openEnd(int p, int s) {
+  End& e = pipe[p].e[s]; e.kind = BC_RES; e.idx = rAtm; e.radiates = 1;
+  float a = f_sqrt(e.A / PI), c = pipe[p].g < 1.36f ? 520.0f : 343.0f;   // reflection falls off around ka = 1
+  e.lpk = 1 - f_exp(-0.9f * c / a * dt);
+}
+int addRes(float V, float T0, float g) { res[nres].set(V, PV(ambP) * 1e5f, T0, g); return nres++; }
+
+// ---------------------------------------------------------------- tables
+float camLift(float a, float ctr, float dur1, float lift, float shape) {
+  // duration is quoted at 1 mm: widen it to the seat
+  float x1 = f_pow(1 - f_sqrt(f_min(1.0f / f_max(lift, 1.2f), 0.95f)), 1 / shape);
+  float half = 0.5f * dur1 / f_max(x1, 0.2f);
+  float d = a - ctr; if (d > 360) d -= 720; if (d < -360) d += 720;
+  float x = f_abs(d) / half; if (x >= 1) return 0;
+  float y = 1 - f_pow(x, shape); return lift * y * y;
+}
+float valveCda(float n, float dmm, float lmm) {
+  if (lmm <= 0) return 0;
+  float A = PI * 0.25f * dmm * dmm * 1e-6f, mx = 0.60f * PV(headFlow), x = lmm / dmm;
+  return n * A * mx * f_tanh(4 * 0.66f * x / mx);
+}
+void buildTables() {
+  float B = PV(bore) * 1e-3f, S = PV(stroke) * 1e-3f, L = f_max(PV(rod) * 1e-3f, S * 0.6f), r = S / 2;
+  Ap = PI * 0.25f * B * B; Vd = Ap * S; Vc = Vd / (f_max(PV(cr), 4.0f) - 1);
+  for (int i = 0; i <= TAB + 1; i++) {
+    float a = i * 720.0f / TAB, t = a * PI / 180;
+    float s = f_sin(t), x = r * (1 - f_cos(t)) + L - f_sqrt(L * L - r * r * s * s);
+    tabV[i] = Vc + Ap * x;
+    for (int k = 0; k < 2; k++) {
+      float dd = k ? PV(vvlDur) : 0, dl = k ? PV(vvlLift) : 0;
+      float li = camLift(a, 360 + PV(inCtr), PV(inDur) + dd, PV(inLift) + dl, PV(camShape));
+      float le = camLift(a, 360 - PV(exCtr), PV(exDur) + dd, PV(exLift) + dl, PV(camShape));
+      tabLi[k][i] = li; tabLe[k][i] = le;
+      tabIn[k][i] = valveCda(PV(nIn), PV(dIn), li); tabEx[k][i] = valveCda(PV(nEx), PV(dEx), le);
+    }
+  }
+}
+
+void fuelSetup() {
+  switch ((int)(PV(fuel) + 0.5f)) {
+    case 1: fuelLHV = 27.0e6f; fuelAFR = 9.8f; fuelHv = 820e3f; fuelRON = f_max(PV(ron), 106.0f); fuelBurn = 0.92f; break;
+    case 2: fuelLHV = 42.8e6f; fuelAFR = 14.5f; fuelHv = 0; fuelRON = 200; fuelBurn = 1; break;
+    case 3: fuelLHV = 20.0e6f; fuelAFR = 6.45f; fuelHv = 1100e3f; fuelRON = f_max(PV(ron), 110.0f); fuelBurn = 0.88f; break;
+    default: fuelLHV = 43.2e6f; fuelAFR = 14.6f; fuelHv = 320e3f; fuelRON = PV(ron); fuelBurn = 1;
+  }
+}
+
+float thrA, turbA;
+
+void build(float sampleRate, int keep) {
+  float oldW = omega; double oldTh = theta; float oldT0 = turboW[0], oldT1 = turboW[1]; int oldGear = curGear; float oldV = wheelV, oldRet = knockRet;
+  float oldIdle = idleInt; int oldRun = running;
+  sr = sampleRate; dt = 1 / sr; cdt = 8 * dt; clk = 7;
+  ncyl = (int)f_clamp(PV(ncyl), 1, MAXCYL);
+  buildTables(); fuelSetup();
+  npipe = ncell = nres = 0;
+  float Ta = PV(ambT), pa = PV(ambP) * 1e5f, gi = 1.4f, ge = 1.33f;
+  rAtm = addRes(1, Ta, gi); res[rAtm].fixed = 1;
+  float cellI = PV(cellMm) * 0.8f, cellE = PV(cellMm);
+  int itb = PV(itb) > 0.5f, forced = (int)(PV(forced) + 0.5f);
+
+  // intake side
+  rBox = addRes(f_max(PV(boxVol), 0.3f) * 1e-3f, Ta, gi);
+  float ductD = PV(ductDia) * 1e-3f; ductPipe = -1;
+  thrA = PI * 0.25f * PV(thrDia) * PV(thrDia) * 1e-6f * 0.86f;
+  int direct = itb && !forced;                       // open trumpets
+  if (!direct) {
+    ductPipe = addPipe(6, 0, PV(ductLen), PV(ductDia), PV(ductDia), gi, Ta, Ta + 5, cellI);
+    openEnd(ductPipe, 0); connect(ductPipe, 1, rBox);
+    pipe[ductPipe].e[1].cda = PI * 0.25f * ductD * ductD * 0.8f * f_clamp(PV(filterFlow), 0.05f, 1.2f);
+  }
+  rChg = forced ? addRes(f_max(0.0035f, Vd * ncyl * 1.2f), Ta + 15, gi) : rBox;
+  rPlen = direct ? rAtm : addRes(f_max(PV(plenVol), 0.05f) * 1e-3f, Ta + 10, gi);
+
+  // exhaust side
+  int mode = (int)(PV(exMode) + 0.5f);               // 0 open stubs, 1 one line, 2 one line per bank, 3 4-2-1
+  nLine = mode == 2 ? 2 : 1;
+  int cross = nLine == 2 ? (int)(PV(cross) + 0.5f) : 0;   // 1 H, 2 X
+  float cA = PI * 0.25f * PV(colDia) * PV(colDia) * 1e-6f, tA = PI * 0.25f * PV(tailDia) * PV(tailDia) * 1e-6f;
+  float pA = PI * 0.25f * PV(priDia) * PV(priDia) * 1e-6f;
+  int perLine = (ncyl + nLine - 1) / nLine;
+  float Tcol = 850;
+  if (mode != 0) {
+    for (int l = 0; l < nLine; l++) {
+      rColl[l] = addRes(f_max(2.0e-4f, pA * perLine * 0.06f + cA * 0.05f), Tcol, ge);
+      rTur[l] = forced == 1 ? addRes(f_max(3.0e-4f, cA * 0.12f), Tcol - 100, ge) : rColl[l];
+      if (forced != 1) res[rColl[l]].junc = 1;
+      rMid[l] = addRes(f_max(2.5e-4f, cA * 0.1f), Tcol - 150, ge);
+      res[rMid[l]].junc = 1;
+      int c = addPipe(3, l, PV(colLen), PV(colDia), PV(colDia), ge, Tcol, 650, cellE);
+      pipCol[l] = c; connect(c, 0, rTur[l]); connect(c, 1, rMid[l]);
+      if (PV(cat) > 0.5f) { pipe[c].fric += 1.6f * dt / (2 * pipe[c].L); pipe[c].absorb = 0.03f; }   // honeycomb: a distributed loss
+      int m = addPipe(4, l, PV(midLen), PV(colDia), PV(colDia), ge, Tcol - 200, 520, cellE);
+      pipMid[l] = m; connect(m, 0, rMid[l]);
+      if (PV(mufVol) > 0.2f) {
+        int through = PV(mufType) < 0.5f;
+        if (through) {                                // straight-through: the gas goes past, the chamber hangs on the side
+          rMuf[l] = addRes(1e-3f, Tcol - 300, ge); res[rMuf[l]].junc = 1;
+          int ch = addRes(PV(mufVol) * 1e-3f, Tcol - 330, ge), nk = addPipe(8, l, 45, PV(colDia) * 1.1f, PV(colDia) * 1.1f, ge, Tcol - 320, 430, cellE);
+          connect(nk, 0, rMuf[l]); connect(nk, 1, ch); // Wool and a perforated tube, not an empty bottle: the way into the chamber resists the flow. Without this resistance it
+          // resonates at one frequency and swallows the very note of the engine.
+          pipe[nk].absorb = 0.24f; pipe[nk].lin = f_min(1.1f * 560 * dt / pipe[nk].L, 0.6f);
+        } else rMuf[l] = addRes(PV(mufVol) * 1e-3f, Tcol - 300, ge);
+        connect(m, 1, rMuf[l]);
+        // the packed silencer: absorption acts along the pipe that crosses it
+        pipe[m].absorb = 0.22f * PV(mufAbs);
+        int t = addPipe(5, l, PV(tailLen), PV(tailDia), PV(tailDia) * PV(tailTaper), ge, Tcol - 330, 420, cellE);
+        connect(t, 0, rMuf[l]); openEnd(t, 1); pipe[t].absorb = 0.12f * PV(mufAbs);
+        if (!through) pipe[t].e[0].cda = tA * f_lerp(0.95f, 0.7f, PV(mufAbs));
+      } else {
+        rMuf[l] = addRes(f_max(2.0e-4f, cA * 0.08f), Tcol - 250, ge); res[rMuf[l]].junc = 1;
+        connect(m, 1, rMuf[l]);
+        int t = addPipe(5, l, PV(tailLen), PV(tailDia), PV(tailDia) * PV(tailTaper), ge, Tcol - 250, 450, cellE);
+        connect(t, 0, rMuf[l]); openEnd(t, 1);
+      }
+    }
+    // In an X the two streams touch but each keeps its own direction. One shared volume would let all the gas leave through
+    // a single tailpipe while the other one breathes cold air, for ever: so it is a very short, wide passage instead.
+    if (cross) { float cd = PV(colDia) * (cross == 2 ? 0.95f : 0.8f); int h = addPipe(7, 0, cross == 2 ? 90 : 220, cd, cd, ge, Tcol - 150, 600, cellE); connect(h, 0, rMid[0]); connect(h, 1, rMid[1]); pipe[h].fric += (cross == 2 ? 6.0f : 2.0f) * dt / (2 * pipe[h].L); }   // pulses cross easily, a steady stream does not
+  }
+  int pairRes[8]; for (int i = 0; i < 8; i++) pairRes[i] = -1;
+  for (int i = 0; i < ncyl; i++) {
+    Cyl& c = cyl[i]; c = Cyl();
+    c.offs = cylIn[i].fire; c.line = nLine == 2 ? (int)cylIn[i].line : 0;
+    c.V = Vc; c.T = 400; c.p = pa; c.mb = 0; 
+    // runner: left = plenum side, right = valve side
+    int r = addPipe(0, i, PV(runLen), PV(runDia) * PV(runTaper), PV(runDia), gi, Ta + 15, Ta + 45, cellI);
+    connect(r, 0, rPlen);
+    if (direct) openEnd(r, 0);
+    if (itb) pipe[r].e[0].throttled = 1; else pipe[r].e[0].cda *= 0.95f;
+    pipe[r].e[1].kind = BC_CYLIN; pipe[r].e[1].idx = i; c.inPipe = r;
+    float un = ncyl > 1 ? ((i * 5 + 2) % ncyl) / (float)(ncyl - 1) - 0.5f : 0;   // uneven headers
+    static const float odd[16] = {0.35f, -0.9f, 0.75f, -0.3f, -0.65f, 0.95f, -0.1f, 0.6f, -0.8f, 0.2f, 0.85f, -0.5f, -0.2f, 0.7f, -1.0f, 0.45f};
+    c.odd = odd[i & 15] * PV(spread);                // castings, injectors, bends: every cylinder has its own small habits
+    int e = addPipe(1, i, PV(priLen) * (1 + 2 * un * PV(priUneven) + 0.05f * c.odd), PV(priDia), PV(priDia) * PV(priTaper), ge, 900, 720, cellE);
+    pipe[e].e[0].kind = BC_CYLEX; pipe[e].e[0].idx = i; c.exPipe = e;
+    if (mode == 0) openEnd(e, 1);
+    else if (mode == 3) {
+      int gr = (int)f_clamp(cylIn[i].group, 0, 7);
+      if (pairRes[gr] < 0) {
+        pairRes[gr] = addRes(f_max(1.5e-4f, pA * 0.12f), 850, ge); res[pairRes[gr]].junc = 1;
+        int s = addPipe(2, gr, PV(secLen), PV(secDia), PV(secDia), ge, 850, 680, cellE);
+        connect(s, 0, pairRes[gr]); connect(s, 1, rColl[c.line]);
+      }
+      connect(e, 1, pairRes[gr]);
+    } else connect(e, 1, rColl[c.line]);
+  }
+  placePipes();
+  nj = nje = 0; nzS = f_sqrt(sr / 48000.0f);
+  for (int i = 0; i < nres; i++) if (res[i].junc) jRes[nj++] = i;
+  for (int i = 0; i < npipe; i++) for (int s = 0; s < 2; s++) if (pipe[i].e[s].kind == BC_RES && res[pipe[i].e[s].idx].junc) { jeP[nje] = i; jeS[nje++] = s; }
+  turbA = PV(turbArea) * 1e-4f / nLine;
+  idleArea = PI * 0.25f * PV(runDia) * PV(runDia) * PV(runTaper) * PV(runTaper) * 1e-6f * ncyl * 0.93f;
+
+  // state that starts from zero
+  for (int k = 0; k < 2; k++) { turboW[k] = 0; compM[k] = 0; wgPos[k] = wgInt[k] = wgSee[k] = wgSlow[k] = 0; fuelPoolF[k] = fuelPoolA[k] = popE[k] = popT[k] = 0; exNz[k] = exN2[k] = 0; boSoft[k] = 0; boPh[k] = k; boW0[k] = turboW[k]; boN[k][0] = boN[k][1] = boAir[k] = boF[k] = boSlow[k] = boM[k] = boJ[k] = boBk[k] = 0; boW[k] = boX[k] = Svf(); for (int i = 0; i < 6; i++) boG[k][i] = 0; }
+  static const float fq[6] = {420, 760, 1250, 2050, 3300, 5200};
+  for (int i = 0; i < 6; i++) { bpm[i].set(fq[i] * f_clamp(1.15f - 0.02f * ncyl * PV(bore) / 86, 0.75f, 1.2f), 1.1f, sr); bpm[i].z1 = bpm[i].z2 = 0; }
+  dieselBuild();
+  if (!keep) drvW = drvA = clutchCap = clutchT = clutchPhi = lockF = shake = 0; meP[0] = meP[1] = meN = 0;
+  tick = clat = blockLp = blockHp = inLp = inNz = bovJet = bovPk = bovN = bovLp = dpSum = 0; bovA = Svf(); exAt = farAt = 0; for (int i = 0; i < 128; i++) exFar[i] = 0; farN = (unsigned)f_clamp(PV(pipeGap) * 0.2f / 343 * sr + 0.5f, 0, 120); farG = 1 - 0.45f * f_clamp(PV(pipeGap) / 0.4f, 0, 1);
+  for (int k = 0; k < 2; k++) { for (int i = 0; i < 64; i++) exLine[k][i] = 0; exQ[k] = exU[k] = 0; }
+  {
+    float A = PI * 0.25f * PV(tailDia) * PV(tailDia) * 1e-6f; steepA = 1 / A; steepK = PV(edge) * 0.8e-6f * sr; steepD = 24 * sr / 48000;
+    // how loud this engine is at its loudest, a first guess: the output stage learns the rest while it runs
+    loudest = f_exp2((17.57f + 0.75f * 6.0206f * f_log2(f_max(Vd * ncyl * PV(redline) * 0.1f, 0.01f)) -10.08f * (PV(mufType) > 0.5f) -5.12f * (PV(forced) > 0.5f && PV(forced) < 1.5f) +4.13f * (PV(forced) > 1.5f) +0.38f * (PV(itb) > 0.5f) +10.5f * (PV(fuel) > 1.5f && PV(fuel) < 2.5f)) * 0.16610f);
+    boBase = loudest * (nLine == 2 && PV(forced) < 1.5f ? 0.27f : 0.36f); if (!keep) { lvSq = boBase * boBase * 0.02f; lvHold = boBase * 0.15f; } boNow = boBase * 0.3f; boPush = 0;
+    boEven = PV(forced) > 1.5f ? 1 : f_clamp(f_pow(0.21f / (f_pow(1 + f_max(PV(boost), 0.1f), 0.2857f) - 1), 0.6f), 0.75f, 1.6f) * (PV(fuel) > 1.5f && PV(fuel) < 2.5f ? 1.45f : 1.0f);      // little boost turns the wheel slowly, yet it is still what one expects to hear
+    boTop = PV(redline) / 60 * PV(scRatio); boFlow = f_max(Vd * ncyl * PV(redline) / 120 * 1.15f * (1 + PV(boost)) / nLine, 0.004f); boSk = f_min(TAU * 6500 * dt, 0.9f); boK = f_min(TAU * (PV(forced) > 1.5f ? 30 : 75) * dt, 1.0f); boNk = 1 / f_sqrt(boK / 6 * nzS * nzS);
+    soundK = A * sr * 1.2f / (4 * PI) * (PV(fuel) > 1.5f && PV(fuel) < 2.5f ? 0.6f : 1.0f);      // a diesel breathes out through a filter with walls like paper
+    const float e = f_min(PV(edge), 2.0f); const int dull = (PV(mufType) > 0.5f) + (PV(forced) > 0.5f && PV(forced) < 1.5f);      // chambers and turbines take the bite away
+    for (int k = 0; k < 2; k++) edge[k].set(dull ? 2300.0f : 4200.0f, (9.0f + 5 * dull) * e, sr); edge[2].set(3200, 8 * e, sr);
+    coarse = PV(cellMm) > 40; if (coarse) { steepK *= 1.8f; const float c = PV(cellMm) > 78 ? 1.35f : 1; for (int k = 0; k < 2; k++) fill[k].set(1700 / c, 11 * c, sr); }      // longer cells swallow the high notes: give them back
+  }
+  omega = 0; theta = 0; idleInt = PV(fuel) > 1.5f && PV(fuel) < 2.5f ? 0.15f : 0; overrun = 0; rpmF = 0; popWin = 0; idleAir = 0; thrEff = thrTo = 0; knockRet = 0; cut = cutFuel = limOn = limBang = 0; limT = limRet = limSkip = limAcc = 0; limThr = 1; running = 0; bovOpen = 0;
+  cycW = cycAng = cycAir = cycFuel = cycEgtE = cycEgtM = cycPk = cycFr = cycKnock = cycTime = cycMis = 0;
+  if (keep) { omega = oldW; theta = oldTh; turboW[0] = oldT0; turboW[1] = oldT1; curGear = oldGear; wheelV = oldV; knockRet = oldRet; rpmF = oldW * 9.5493f; idleInt = oldIdle; running = oldRun; }
+  syncT = slipT = 0; syncTo = 0;
+  if (!keep) { wheelV = 0; curGear = 0; shiftT = 0; wantGear = 0; for (int i = 0; i < T_COUNT; i++) T_[i] = 0; }
+  // cylinders start with the right amount of gas for their volume
+  for (int i = 0; i < ncyl; i++) {
+    Cyl& c = cyl[i]; float a = (float)theta - c.offs; while (a < 0) a += 720; while (a >= 720) a -= 720;
+    c.V = tabV[(int)(a * TAB / 720)]; float m = pa * c.V / (R * 400);
+    c.ma = m; c.mf = 0; c.mb = 0; c.U = m * cylE(400); c.p = pa; c.T = 400; c.prevB = a > 360 ? a - 720 : a; c.fired = 1; c.burnAdj = c.clack = 1; c.residual = 0.1f;
+  }
+}
+
+// ---------------------------------------------------------------- one cylinder, one step
+
+float curAdv, curLam, curBurnBase, curSp, cdt, vvNow, popWin; int vkNow; unsigned clk;
+int diesel;
+
+void planBurn(Cyl& c) {                       // called about 70 degrees before TDC
+  float m = c.ma + c.mf + c.mb;
+  float lam = c.mf > 1e-9f ? c.ma / (c.mf * fuelAFR) : 9;
+  c.residual = f_lerp(c.residual, c.mb / m, 0.5f);
+  float xr = c.mb / m;
+  float var = PV(cyclic) * (0.018f + 0.55f * xr * xr);
+  float d = curBurnBase * (1 + 2.6f * (lam - 0.9f) * (lam - 0.9f)) * (1 + 2.0f * xr) * f_max(0.45f, 1 + var * rng.gauss());
+  c.dur = f_clamp(d, 18, 130);
+  float adv;
+  if (diesel && PV(ignAuto) > 0.5f) adv = 4.5f + 0.0032f * omega * 9.5493f;
+  else if (PV(ignAuto) > 0.5f) adv = 0.518f * c.dur - PV(ca50) - knockRet;
+  else {
+    float rpm = omega * 9.5493f, a;
+    if (rpm < 1000) a = PV(advLow);
+    else if (rpm < 4000) a = f_lerp(PV(advLow), PV(advMid), (rpm - 1000) / 3000);
+    else a = f_lerp(PV(advMid), PV(advHigh), f_clamp((rpm - 4000) / f_max(PV(redline) - 4000, 500.0f), 0, 1));
+    float load = f_clamp(TV(map) / 1.0f, 0.2f, 1.0f);
+    adv = a + PV(advVac) * (1 - load) * 1.25f - (PV(ignAuto) < 0.25f ? knockRet * 0.0f : knockRet);
+  }
+  // idle: small spark corrections keep the speed steady
+  if (thrCmd < 0.03f && !diesel) { float e = (PV(idle) - 0.5f * (rpmF + omega * 9.5493f)) / PV(idle); adv += (e > 0 ? f_min(e * 130, 13.0f) : f_max(e * 110, -24.0f)) - 12; }
+  c.clack = diesel ? (1 + 0.30f * c.odd) * f_clamp(1 + 0.2f * rng.gauss(), 0.4f, 1.8f) : 1;      // no two knocks of a diesel are the same: the metal between cylinder and ear differs, and so does the delay
+  c.burnAdj = 1 + 0.03f * c.odd + PV(cyclic) * (0.007f + 0.3f * xr * xr) * rng.gauss();
+  c.sp = -f_clamp(adv + 1.2f * c.odd - limRet, -28, 65);
+  c.spark = 1;
+  if (lam > 1.75f || lam < 0.5f || xr > 0.70f || m < 1e-7f) c.spark = 0;
+  if (!diesel && c.spark && xr > 0.46f && rng.uni() < (xr - 0.46f) * 1.5f * PV(cyclic)) c.spark = 0;
+  if (cut && !cutFuel) c.spark = 0;
+  if (limSkip > 0 && !diesel) { limAcc += limSkip; if (limAcc >= 1) { limAcc -= 1; c.spark = 0; } }
+  if (popWin > 0 && thrCmd < 0.05f && overrun && rng.uni() < 0.5f) c.spark = 0;
+  if (PV(ignition) < 0.5f) c.spark = 0;
+  curAdv = -c.sp;
+}
+
+void stepCyl(Cyl& c, float th, float dthDeg, int vk, float vvtA, float& W) {
+  float a = th - c.offs; if (a < 0) a += 720; if (a >= 720) a -= 720;
+  float V1 = tabAt(tabV, a), dV = V1 - c.V;
+  float ai = a + vvtA; if (ai >= 720) ai -= 720;
+  float ci = tabAt(tabIn[vk], ai), ce = tabAt(tabEx[vk], a);
+  c.liftIn = tabAt(tabLi[vk], ai); c.liftEx = tabAt(tabLe[vk], a);
+  float m = c.ma + c.mf + c.mb;
+  float b = a > 360 ? a - 720 : a;                   // -360..360, 0 = firing TDC
+
+  // compression / expansion work, second order in time
+  float g = 1 + R / (CV0 + CVB * c.T);
+  float pm = c.p * (1 - 0.5f * g * dV / c.V);
+  c.U -= pm * dV; W += (pm - PV(ambP) * 1e5f) * dV; c.w += (pm - PV(ambP) * 1e5f) * dV;
+
+  // intake valve
+  Pipe& pi = pipe[c.inPipe]; End& ei = pi.e[1]; ei.cda = ci;
+  int li = pi.off + pi.n - 1;
+  pipeEnd(ei, pi, rho[li], -vel[li], prs[li], c.p, c.T);
+  float md = -ei.mdot;                               // into the cylinder
+  c.mdIn = md;
+  if (md > 0) {
+    float dm = md * dt, Tin = prs[li] / (rho[li] * R), fresh = dm;
+    c.U += dm * (cylE(Tin) + R * Tin);
+    if (c.bufM > 1e-9f) {
+      float d = f_min(dm, c.bufM), k = d / c.bufM, bb = c.bufB * k, ff = c.bufF * k;
+      c.mb += bb; c.mf += ff; c.ma += d - bb - ff; c.bufM -= d; c.bufB -= bb; c.bufF -= ff; fresh -= d;
+    }
+    c.ma += fresh; c.airCyc += fresh;
+    if (!diesel && !cutFuel) {
+      float f = fresh / (curLam * fuelAFR); c.mf += f; c.fuelCyc += f;
+      c.U += f * (cylE(Tin) - 0.55f * fuelHv);       // part of the fuel evaporates in the charge
+    }
+  } else if (md < 0) {
+    m = c.ma + c.mf + c.mb;
+    float dm = f_min(-md * dt, 0.3f * m), k = dm / m;
+    c.U -= dm * (c.U / m + R * c.T);
+    c.bufM += dm; c.bufB += c.mb * k; c.bufF += c.mf * k;
+    c.ma -= c.ma * k; c.mf -= c.mf * k; c.mb -= c.mb * k;
+  }
+  // exhaust valve
+  Pipe& pe = pipe[c.exPipe]; End& ee = pe.e[0]; ee.cda = ce;
+  int le = pe.off;
+  pipeEnd(ee, pe, rho[le], vel[le], prs[le], c.p, c.T);
+  c.mdEx = ee.mdot;
+  if (ee.mdot > 0) {
+    m = c.ma + c.mf + c.mb;
+    float dm = f_min(ee.mdot * dt, 0.3f * m), k = dm / m;
+    c.U -= dm * (c.U / m + R * c.T); c.egtM += dm; c.egtE += dm * c.T;
+    fuelPoolF[c.line] += c.mf * k; fuelPoolA[c.line] += c.ma * k;
+    c.ma -= c.ma * k; c.mf -= c.mf * k; c.mb -= c.mb * k;
+  } else if (ee.mdot < 0) {
+    float dm = -ee.mdot * dt, Tin = prs[le] / (rho[le] * R);
+    c.U += dm * (cylE(Tin) + R * Tin); c.mb += dm;
+  }
+
+  // ignition and burning
+  if (b > -75 && b < 60 && !c.armed) { c.armed = 1; c.fired = 0; planBurn(c); c.ki = 0; c.knocked = 0; }
+  if (b > 200 || b < -200) { c.armed = 0; }
+  if (c.armed && !c.fired && b >= c.sp && b < 90) {
+    c.fired = 1;
+    if (diesel) {
+      float lamMin = 1.25f, dem = f_max(thrCmd, idleAir), q = c.ma / (fuelAFR * lamMin) * f_clamp(dem, 0, 1);
+      if (cut || PV(ignition) < 0.5f) q = 0; q *= 1 - limSkip;
+      if (q > 0) clat += 0.16f * c.clack;             // the first small dose of fuel, just ahead of the main one
+      c.injM = q; c.mf += q; c.fuelCyc += q; c.delay = 0; c.spark = 0; c.burning = q > 1e-9f ? 2 : 0;
+    } else if (c.spark) {
+      c.burning = 1; c.mfb = f_min(c.mf, c.ma / fuelAFR); c.xb = 0; c.beta = 1; c.ca50 = c.sp + 0.518f * c.dur;
+    } else cycMis += 1;
+  }
+  if (c.burning == 2) {                              // diesel: wait for auto-ignition
+    float patm = c.p * 9.87e-6f;
+    c.delay += dt / (3.45e-3f * f_exp(-1.02f * f_log(patm) + 2100.0f / f_max(c.T, 400.0f)));
+    if (c.delay >= 1) {
+      c.burning = 1; float dly = b - c.sp;
+      c.mfb = f_min(c.mf, c.ma / fuelAFR); c.xb = 0; c.sp = b; c.beta = f_clamp(0.04f + dly * 0.022f, 0.04f, 0.6f);
+      clat += c.clack * f_sqrt(c.beta * f_min(c.mfb * fuelAFR / f_max(c.ma, 1e-9f), 1.0f));      // what has evaporated meanwhile goes off all at once: the knock everyone knows a diesel by
+      c.dur = 9; c.dur2 = (48 + 30 * c.mfb * fuelAFR / f_max(c.ma, 1e-9f)) * f_pow(f_max(omega * 9.5493f, 400) / 2500, 0.15f); c.ca50 = c.sp + c.dur2 * 0.35f;
+    } else if (b > 50) { c.burning = 0; cycMis += 1; }
+  }
+  if (c.burning == 1) {
+    float x = (b - c.sp) / c.dur, xb;
+    if (diesel) {
+      float x2 = (b - c.sp) / c.dur2;
+      xb = c.beta * (1 - f_exp(-5 * x * x * x)) + (1 - c.beta) * (1 - f_exp(-5 * x2 * f_sqrt(f_max(x2, 0))));
+      if (x2 >= 1.1f) { xb = 1; c.burning = 0; }
+    } else {
+      xb = 1 - f_exp(-5 * x * x * x);
+      if (c.knocked) xb = f_min(1.0f, c.xb + (1 - c.xb) * dt / 0.00015f);
+      if (x >= 1.1f) { xb = 1; c.burning = 0; }
+    }
+    float dx = xb - c.xb; if (dx < 0) dx = 0; c.xb = xb;
+    float f = f_min(dx * c.mfb, c.mf);
+    c.mf -= f; c.ma = f_max(c.ma - f * fuelAFR, 0.0f); c.mb += f * (1 + fuelAFR);
+    c.U += f * fuelLHV * 0.955f * c.burnAdj;
+  }
+  // knock: Livengood-Wu integral on the unburned gas
+  if (!diesel && b > -140 && b < 60) {
+    if (b < -135) { c.pIvc = c.p; c.TIvc = c.T; }
+    if (c.p > 1.2e6f && !c.knocked && (c.burning == 1 || !c.fired)) {
+      float lp = f_log2(c.p / f_max(c.pIvc, 1e4f)), Tu = f_max(c.TIvc, 280.0f) * f_exp2(lp * 0.262f);
+      float tau = 0.040f * f_exp(3.402f * f_log(fuelRON * 0.01f) - 1.7f * f_log(c.p * 9.87e-6f) + 3800.0f / Tu);
+      c.ki += dt / tau;
+      if (c.ki >= 1 && c.burning == 1 && c.xb < 0.9f) {
+        c.knocked = 1; float sev = 1 - c.xb; cycKnock += sev; tick += sev * 6; knockRet = f_min(knockRet + 0.6f + 2.5f * sev, 22.0f);
+      }
+    }
+  }
+
+  // wall heat loss (Woschni)
+  m = c.ma + c.mf + c.mb;
+  if (!(m > 1e-9f)) { m = 1e-8f; c.ma = m; c.mf = c.mb = 0; c.U = m * cylE(400); }
+  c.V = V1; c.U = f_max(c.U, m * 1.1e5f); c.T = f_min(cylT(c.U / m), 3600.0f);
+  float pNew = m * R * c.T / V1;
+  {
+    if ((clk & 3) == 0 || c.heat <= 0) {
+    float Sp = 2 * PV(stroke) * 1e-3f * omega / TAU;
+    float w = (b > -180 && b < 140) ? 2.28f * Sp + (b > 0 && c.T > 1100 ? 0.0032f * (c.T - 1100) : 0.0f) : 6.18f * Sp;
+    float lh = 0.8f * f_log2(pNew * 1e-3f + 1) - 0.55f * f_log2(c.T) + 0.8f * f_log2(w + 0.4f);
+    float h = 4.2f * f_exp2(lh) * f_exp2(-0.2f * f_log2(PV(bore) * 1e-3f));
+    float A = 2.3f * Ap + 4 * (V1 - Vc) / (PV(bore) * 1e-3f);
+    c.heat = h * A; }
+    float q = c.heat * (c.T - 450) * dt;
+    c.U -= f_clamp(q, -0.02f * c.U, 0.02f * c.U);
+  }
+  dpSum += f_abs(pNew - c.p) > 0 ? (pNew - c.p) * c.clack : 0;
+  c.p = pNew; if (c.p > c.pk) c.pk = c.p;
+
+  // valve seating ticks
+  if (c.prevB < 0 && b >= 0) {}
+  // cycle bookkeeping at the end of the exhaust stroke
+  if (b < c.prevB - 300) {
+    cycAir += c.airCyc; cycFuel += c.fuelCyc; cycEgtE += c.egtE; cycEgtM += c.egtM; if (c.pk > cycPk) cycPk = c.pk;
+    c.airCyc = c.fuelCyc = c.egtE = c.egtM = c.pk = 0; c.wCyc = c.w; c.w = 0;
+  }
+  c.prevB = b;
+}
+
+// ---------------------------------------------------------------- compressor and turbine
+
+void boostStep(int l, float rampJ) {
+  int forced = (int)(PV(forced) + 0.5f);
+  Res& in = res[rBox]; Res& ch = res[rChg];
+  float bt = PV(boostTop) > 0.01f ? f_lerp(PV(boost), PV(boostTop), f_clamp((omega * 9.5493f / PV(redline) - PV(boostFrom)) / f_max(1 - PV(boostFrom), 0.02f), 0, 1)) : PV(boost);
+  float target = bt * 1e5f, over = ch.p - res[rAtm].p;
+  if (forced == 2) {                                 // roots blower: fixed volume per turn
+    float n = omega / TAU * PV(scRatio);
+    float pr = f_max(ch.p / in.p, 1.0f), leak = 0.10f * (pr - 1);
+    float md = f_max(n * PV(scDisp) * 1e-3f * in.p / (R * in.T) * (0.92f - leak), 0.0f);
+    float bypass = f_step(target * 0.97f, target * 1.06f, over); md *= 1 - bypass;
+    float dT = in.T * (f_pow(pr, 0.2857f) - 1) / 0.58f;
+    compM[0] = md; in.dm -= md; in.dE -= md * 1005 * in.T; ch.dm += md; ch.dE += md * 1005 * (in.T + dT * (1 - PV(icEff)));
+    turboW[0] = omega * PV(scRatio);
+    lastTorque -= md * 1005 * dT / f_max(omega, 20.0f);
+    return;
+  }
+  float D = PV(compDia) * 1e-3f * (nLine == 2 && forced == 1 ? 0.76f : 1.0f);
+  float w = forced == 3 ? omega * PV(scRatio) * 7.5f : turboW[l];
+  if (forced == 3) turboW[l] = w;
+  float U = 0.5f * w * D, r0 = in.p / (R * in.T), Ae = PI * 0.25f * D * D;
+  float phi = compM[l] / (r0 * Ae * f_max(U, 15.0f));
+  float psi = compressorPsi(f_clamp(phi, -0.25f, 0.6f), forced == 1 ? 1 - f_step(0.1f, 0.3f, thrEff) : 0), x = psi * U * U / (1005 * in.T);
+  float pOut = in.p * f_pow(f_max(1 + x, 0.3f), 3.5f);
+  float Ad = 0.35f * Ae * 2.2f, Ld = 0.9f;
+  compM[l] += dt * Ad / Ld * (pOut - ch.p); compM[l] = f_clamp(compM[l], -0.35f * r0 * Ae * 340, 0.62f * r0 * Ae * 340);
+  if (nLine == 2 && l == 1 && forced == 1 && PV(bov) < 0.5f && thrEff < 0.2f) { const float mid = 0.5f * (compM[0] + compM[1]) - compM[1], k = f_min(dt * 400, 0.5f); compM[1] += mid * k; compM[0] -= mid * k; }      // two turbos on one pipe choke together
+  float md = compM[l], work = 0.84f * U * U * (1 - 0.75f * bovOpen);
+  float dT = work / 1005;
+  if (md > 0) { in.dm -= md; in.dE -= md * 1005 * in.T; ch.dm += md; ch.dE += md * 1005 * (in.T + dT * (1 - PV(icEff))); }
+  else { in.dm -= md; in.dE -= md * 1005 * ch.T; ch.dm += md; ch.dE += md * 1005 * ch.T; }
+  float Pc = f_abs(md) * work;
+  if (forced == 3) {
+    lastTorque -= Pc / f_max(omega, 20.0f);
+    if (over > target) { float mv = orifice(4e-4f * f_step(target, target * 1.1f, over), ch.p, ch.T, res[rAtm].p, 300, 1.4f); ch.dm -= mv; ch.dE -= mv * 1005 * ch.T; }
+    return;
+  }
+  // turbine between collector and downpipe
+  Res &a = res[rColl[l]], &b = res[rTur[l]];
+  float mt = orifice(turbA, a.p, a.T, b.p, b.T, 1.33f), Pt = 0;
+  if (mt > 0) {
+    float pr = a.p / b.p, ex = 1 - f_pow(1 / pr, 0.248f), is = 1157 * a.T * ex;
+    float Dt = D * 0.95f, uc = 0.5f * w * Dt / f_sqrt(2 * is + 1);
+    float eta = f_clamp(0.74f * (1 - (uc - 0.7f) * (uc - 0.7f) / 0.49f), 0.12f, 0.74f);
+    Pt = mt * is * eta;
+    a.dm -= mt; a.dE -= mt * 1157 * a.T; b.dm += mt; b.dE += mt * 1157 * a.T - Pt;
+  } else moveGas(rColl[l], rTur[l], mt);
+  // wastegate: proportional + integral on boost pressure
+  // The actuator has mass and a hose: it sees the average boost, not every single pulse.
+  wgSee[l] += (over - wgSee[l]) * dt * 45;
+  float err = (wgSee[l] - target) / 1e5f;
+  wgSlow[l] += (w - wgSlow[l]) * dt * 12;            // and the control unit watches how fast the turbo is gaining speed
+  float gain = (w - wgSlow[l]) * 12 / (w + 200);
+  if (err > -0.2f) wgInt[l] = f_clamp(wgInt[l] + err * dt * (rampJ < 1 ? 14.0f : 3.0f), -0.3f, 0.7f); else wgInt[l] *= 1 - dt * 4;
+  float cmd = f_clamp(err * 2.5f + 1.2f * gain + 0.3f + wgInt[l], 0, 1); wgPos[l] += (cmd - wgPos[l]) * dt * 30;
+  if (wgPos[l] > 0.001f) moveGas(rColl[l], rTur[l], orifice(turbA * 3.0f * wgPos[l], a.p, a.T, b.p, b.T, 1.33f));
+  float J = PV(turboJ) * 1e-5f * rampJ, wn = f_max(w, 50.0f);
+  turboW[l] = f_clamp(w + dt * (Pt * 0.96f - Pc) / (J * wn) - dt * w * 0.02f, 50.0f, 1100.0f / D);
+}
+
+// ---------------------------------------------------------------- the metal of a diesel
+// What makes a diesel is not one knock per cylinder. Injectors, pump, valves, pistons and timing gears hit one another dozens of
+// times in every cycle, always in the same order and never twice alike; the knocks of combustion stand only a little above them,
+// and the block answers with all its weight. In recordings the quietest moment is still half as loud as the average.
+void dieselBuild() {
+  static const float f[DM] = {92, 165, 290, 520, 780, 1150, 1600, 2250, 3200, 4600}, q[DM] = {1.0f, 1.0f, 1.1f, 2.4f, 3.0f, 3.6f, 4.2f, 4.6f, 4.8f, 4.8f};
+  const float size = f_clamp(1.12f - 0.012f * ncyl * PV(bore) / 82, 0.8f, 1.15f);
+  for (int i = 0; i < DM; i++) { dMode[i].set(f[i] * size, q[i], sr); dMode[i].z1 = dMode[i].z2 = 0; }
+  Rng r; r.s = 977u + (unsigned)(ncyl * 131) + (unsigned)(PV(bore) * 7) + (unsigned)(PV(stroke) * 11);      // the same engine always has the same rattle
+  dN = (int)f_min(12.0f * ncyl, (float)DC); const float gap = 720.0f / dN;
+  for (int i = 0; i < dN; i++) { dAt[i] = (i + 0.15f + 0.7f * r.uni()) * gap; const float u = r.uni(); dHow[i] = 0.25f + 0.75f * u * u; dWhere[i] = r.uni(); }
+  dK = 0; dBus[0] = dBus[1] = dHit[0] = dHit[1] = dRing = dTick = dSpan = 0;
+}
+float dieselVoice(float th, float push) {
+  const float rr = omega * 9.5493f / 1000;
+  if (th < dSpan - 360) dK = 0; dSpan = th;
+  while (dK < dN && th >= dAt[dK]) {
+    const float g = dHow[dK] * (0.55f + 0.9f * rng.uni()) * (0.35f + 0.55f * rr), w = dWhere[dK]; dBus[0] += g * w; dBus[1] += g * (1 - w); if (w > 0.6f) dTick += g * 0.5f; dK++;
+  }
+  // combustion: a blow of half a thousandth of a second, on one side of the block or the other
+  const float hit = clat; clat = 0; if (hit != 0) { const float w = 0.25f + 0.5f * rng.uni(); dHit[0] += hit * w; dHit[1] += hit * (1 - w); }
+  const float a = f_abs(dBus[0]) + f_abs(dBus[1]) + 2.2f * (dHit[0] + dHit[1]); dRing += (a - dRing) * f_min(dt * (a > dRing ? 2500 : 75), 1.0f);      // the bonnet, the road and the walls keep it alive for a moment
+  const float x0 = dBus[0] + 2.1f * dHit[0] + noise() * nzS * dRing * 0.30f, x1 = dBus[1] + 2.1f * dHit[1] + noise() * nzS * dRing * 0.30f, x2 = x0 + dTick * noise();
+  dBus[0] -= dBus[0] * f_min(dt * 7000, 0.9f); dBus[1] -= dBus[1] * f_min(dt * 7000, 0.9f); dHit[0] -= dHit[0] * f_min(dt * 3200, 0.9f); dHit[1] -= dHit[1] * f_min(dt * 3200, 0.9f); dTick -= dTick * f_min(dt * 5000, 0.9f);
+  // the block: slow modes moved by the pressure itself, quick ones by the blows
+  float y = (dMode[0].run(push) * 1.0f + dMode[1].run(push) * 1.8f + dMode[2].run(push) * 0.7f) * 3.2f * (1 + 1.7f * f_clamp(1.7f - rr, 0, 1));      // at idle the engine shakes on its mounts
+  static const float g[DM] = {0, 0, 0, 1.15f, 1.1f, 1.1f, 1.0f, 0.75f, 0.5f, 0.32f}; for (int i = 3; i < DM; i++) y += dMode[i].run(i > 7 ? x2 : i & 1 ? x0 : x1) * g[i] * 9;
+  return y;
+}
+
+// ---------------------------------------------------------------- the voice of a turbo or a supercharger, on a channel of its own
+// How much of a tone gets out through the wheel housing, the pipes and the air filter: little below 700 Hz, little above 8 kHz.
+float outlet(float f) { const float a = f * f, b = a * a; return a / (a + 5e5f) / (1 + b / 4e15f) * (1 - f_step(0.33f, 0.43f, f / sr)); }
+// Slow part, every sixteen samples: where the tones are and how strong.
+void boostTune(int forced) {
+  // It is mixed to be heard next to its own engine: it grows with it, but less than it, and stays for a moment when the engine goes quiet.
+  const float lv = f_sqrt(lvSq); lvHold += (lv - lvHold) * f_min(16 * dt * (lv > lvHold ? 10.0f : 0.45f), 1.0f); const float boRef = f_pow(boBase, 0.25f) * f_pow(f_max(lvHold, 0.02f * boBase), 0.75f); boNow = boRef;
+  for (int l = 0; l < (forced == 1 ? nLine : 1); l++) {
+    const float w = turboW[l] * (l ? 1.017f : 1.0f), hz = w / TAU;
+    if (forced == 2) {
+      // Two rotors of four lobes. Every pocket that opens on the pressure side is filled backwards with a small crack; the cracks
+      // of the two rotors alternate, and at hundreds a second they are a whine, full of harmonics and stronger with the boost.
+      static const float k[6] = {0.62f, 1.0f, 0.42f, 0.50f, 0.22f, 0.26f}; const float run = f_min(hz / boTop, 1.2f), push = f_clamp((res[rChg].p - res[rBox].p) / f_max(PV(boost) * 1e5f, 2e4f), 0, 1.2f);
+      const float a = boRef * run * f_sqrt(run) * (0.12f + 0.88f * push) * 0.92f; for (int i = 0; i < 6; i++) boG[l][i] = a * k[i] * outlet(hz * 4 * (i + 1) + 300);
+      boAir[l] = boRef * run * run * 0.20f * (0.25f + 0.75f * push); boF[l] = f_min((1500 + 2200 * run) * TAU / sr, 0.8f);
+    } else {
+      // The wheel turns up to two hundred thousand times a minute. Its own turn and the first harmonics are the note, the six
+      // blades are the thin whistle that climbs out of hearing while the pressure builds.
+      const float gear = forced == 3 ? 1.07f : 1, tip = forced == 3 ? hz / (boTop * 7.5f) : w * PV(compDia) * 0.5e-3f * (nLine == 2 ? 0.76f : 1.0f) / 430, t2 = f_min(tip * tip, 1.5f) * boEven, a = boRef * t2 * f_pow(f_max(tip, 0.01f), 0.3f) * (forced == 3 ? 1.0f : 0.76f);
+      boPush = f_step(5e3f, 2.5e4f, res[rChg].p - res[rBox].p) * (1 - f_step(0.15f, 0.4f, thrEff));      // a wheel can only choke against pressure, behind a shut throttle
+      const float flow = f_clamp(f_abs(boSlow[l]) / boFlow, 0, 1.2f), some = (0.22f + 0.78f * f_min(flow * 1.25f, 1.0f)) * (forced == 3 ? 0.35f + 0.65f * f_min(thrEff * 1.5f, 1.0f) : 1.0f);
+      // It sings while it gathers speed and works close to its limit; at a steady speed what is left is mostly the rush of air.
+      const float rate = forced == 1 ? (w - boW0[l]) * 7 / (w + 150) : 0; boW0[l] += (w - boW0[l]) * f_min(16 * dt * 7, 1.0f); const float eager = 0.62f + 0.75f * f_clamp(rate, 0, 1); boAir[l] = boRef * t2 * (0.08f + flow) * 0.50f * (0.4f + 0.6f * eager);
+      static const float k[4] = {0.42f, 0.80f, 0.12f, 0.95f}, h[4] = {1, 2, 3, 6}; for (int i = 0; i < 4; i++) boG[l][i] = a * some * eager * k[i] * outlet(hz * h[i] * gear); boF[l] = f_min((1500 + 3300 * f_min(tip, 1.3f)) * TAU / sr, 0.8f);
+    }
+  }
+}
+float boostVoice(int forced) {
+  if ((clk & 15) == 0) boostTune(forced);
+  float out = 0;
+  for (int l = 0; l < (forced == 1 ? nLine : 1); l++) {
+    boPh[l] = wrap(boPh[l] + turboW[l] * (forced == 2 ? 4 : forced == 3 ? 1.07f : l ? 1.017f : 1.0f) * dt);
+    // air is never steady: two slow noises make every tone breathe, so it is a whistle of air and not of a synthesizer
+    boN[l][0] += (noise() * nzS - boN[l][0]) * boK; boN[l][1] += (noise() * nzS - boN[l][1]) * boK;
+    const float s1 = f_sinq(boPh[l]), c1 = f_sinq(wrap(boPh[l] + PI * 0.5f)), n0 = boN[l][0] * boNk, n1 = boN[l][1] * boNk, *g = boG[l], nz = noise() * nzS;
+    boSlow[l] += (compM[l] - boSlow[l]) * f_min(dt * 9, 1.0f);
+    const float rush = boW[l].bp(nz, boF[l], 1.25f) * 0.9f + (nz - boW[l].b) * 0.10f; boSoft[l] += (rush - boSoft[l]) * boSk; const float air = boSoft[l], beat = forced == 2 ? 1.0f : 0.55f + 0.45f * f_clamp(compM[l] / (f_abs(boSlow[l]) + 1e-4f), 0, 2);      // the engine drinks in gulps, and the air sings with them
+    if (forced == 2) {
+      const float e = 0.86f + 0.30f * n0, q = 0.16f * n1; float s = s1, c = c1, t = 0; for (int i = 0; i < 6; i++) { t += g[i] * (e * s + q * c); const float z = s * c1 + c * s1; c = c * c1 - s * s1; s = z; } out += t + air * boAir[l];
+    } else {
+      const float e = 0.40f + 0.72f * n0, q = 0.72f * n1, s2 = 2 * s1 * c1, c2 = 1 - 2 * s1 * s1, s3 = s2 * c1 + c2 * s1, c3 = c2 * c1 - s2 * s1, s6 = 2 * s3 * c3, c6 = 1 - 2 * s3 * s3;
+      out += (g[0] * (e * s1 + q * c1) + g[1] * (e * s2 + q * c2) + g[2] * (e * s3 - q * c3) + g[3] * (e * s6 + q * c6) + air * boAir[l]) * beat;
+      // no way out for the pressure when the throttle shuts: the air comes back through the wheel, again and again. Stu-tu-tu.
+      const float m = compM[l] / boFlow, jump = m - boM[l]; boM[l] = m; boJ[l] += jump; boJ[l] -= boJ[l] * f_min(dt * 900, 1.0f);
+      const float back = f_max(-m, 0.0f) * boPush, kick = boPush * f_min(boJ[l] < 0 ? -boJ[l] : 0.4f * boJ[l], 1.2f); boBk[l] += (back + 1.5f * kick - boBk[l]) * f_min(dt * (back + 1.5f * kick > boBk[l] ? 1500 : 190), 1.0f);
+      if (boBk[l] > 0.02f) out += boNow * boBk[l] * (l ? 0.2f : 1.0f) * (boX[l].bp(nz, f_min(1500 * TAU * dt, 0.7f), 0.9f) * 2.6f + kick * s2 * 0.4f);
+    }
+  }
+  // blow-off: a jet of air, bright while the pressure is high and duller as it empties. Back into the intake it is only a sigh.
+  bovPk += (bovJet - bovPk) * f_min(dt * (bovJet > bovPk ? 700.0f : 40.0f), 1.0f);
+  if (bovPk > 1e-3f) {
+    const int open = PV(bov) > 1.5f; const float nz = noise() * nzS, e = f_min(bovPk, 1.4f); bovN += (noise() * nzS - bovN) * f_min(dt * 260, 1.0f);
+    const float j = bovA.bp(nz, f_min((open ? 1700 + 3300 * e : 900 + 1500 * e) * TAU * dt, 0.8f), 1.1f) + (open ? 0.35f * (nz - bovA.b) : 0.0f); bovLp += (j - bovLp) * f_min(dt * TAU * (open ? 7500 : 2600), 1.0f);
+    out += bovLp * e * (1 + f_clamp(bovN * 7, -0.45f, 0.45f)) * boNow * (open ? 3.4f : 1.9f);
+  }
+  return out * PV(turboVol);
+}
+
+// ---------------------------------------------------------------- controls
+void control() {
+  { Res& a = res[rAtm]; a.p = PV(ambP) * 1e5f; a.T = PV(ambT); }                 // the weather can change while you drive
+  float rpm = omega * 9.5493f, red = PV(redline);
+  float cmd = f_clamp(PV(throttle), 0, 1);
+  // After a change of gear the engine meets the new speed by itself, or the clutch would have to do it all: a blip on the way down, no spark on the way up
+  const int box = (int)(PV(shiftKind) + 0.5f); const float whole = f_max(PV(shiftMs) * 1e-3f, 0.03f), phase = f_clamp(shiftT / whole, 0, 1);      // phase: 1 as the change begins, 0 when it is over
+  if (syncT > 0) { syncT -= cdt; const float gap = omega - drvW; if (syncTo * gap <= 0.012f * f_abs(drvW) || drvW < PV(idle) * 0.1047f) syncT = f_min(syncT, 0.03f); }
+  const int meet = (int)(PV(mode) + 0.5f) == 4 && (syncT > 0.03f || shiftT > 0.02f) ? syncTo : 0;
+  // how it is done depends on the gearbox. 0: two clutches or a robot, spark off and on again. 1: automatic with a converter, less gas and never a pause.
+  // 2: by hand, the foot comes off the gas, waits for the lever and goes down again
+  if (meet < 0 && omega < drvW && (box != 2 || phase < 0.6f)) cmd = f_max(cmd, (box == 1 ? 0.4f : box == 2 ? 0.6f : 0.8f) * (PV(fuel) > 1.5f && PV(fuel) < 2.5f ? 0.75f : 1.0f));
+  if (meet > 0 && shiftT > 0 && box == 1) cmd *= 0.62f;
+  if (meet > 0 && shiftT > 0 && box == 2) { cmd *= phase > 0.28f ? 0.0f : 1 - phase / 0.28f; if (omega < drvW) cmd = f_max(cmd, 0.15f); }
+  if (meet > 0 && box == 2 && phase < 0.28f && omega > drvW * 1.08f) cmd *= 0.25f;      // and does not give gas before the revs are down
+
+  if (meet < 0 && shiftT > 0.02f && omega > drvW * 1.02f) cmd = f_min(cmd, box == 2 ? 0.08f : 0.25f);      // changing down with the foot on the gas: up to the new speed and no further
+  if (shiftT > 0) { shiftT -= cdt; }
+  thrCmd += (cmd - thrCmd) * cdt * 45;
+  // rev limiter. The car can ask for a lower one: launch control, pit lane, an engine that must be spared
+  if ((int)(PV(mode) + 0.5f) == 4 && PV(revLimit) > PV(idle)) red = f_min(red, PV(revLimit));
+  // The soft one takes away air (or diesel fuel) and holds the speed, skipping a spark only if that is not enough. The others beat time: all sparks off for half a beat,
+  // then on again but late, so that the engine shouts without gaining speed. How late is learnt from beat to beat.
+  if ((int)(PV(mode) + 0.5f) == 2) { cut = limOn = 0; limRet = limSkip = 0; }
+  else if (PV(limiter) < 0.5f) {
+    const float e = (rpm - red + 0.004f * red) / red; cut = 0; limRet = 0; limOn = rpm > red;
+    if (rpm < red * 0.94f) limThr = 1; else limThr = f_clamp(limThr - f_clamp(e * 30, -1.0f, 3.0f) * cdt * 5, (int)(PV(mode) + 0.5f) == 3 ? 0.6f : 0.05f, 1.0f);
+    limSkip = diesel ? f_clamp(1 - limThr + e * 14, 0, 1) : f_clamp((e - 0.008f) * 50, 0, 1);
+  }
+  else {
+    const float half = 0.5f / f_clamp(PV(limHz), 5, 40), band = 0.007f * red; const int held = (int)(PV(mode) + 0.5f) == 3; limSkip = 0; limT += cdt;      // held: the game decides the speed, only the beat is ours
+    if (!limOn) { limRet = f_max(0, limRet - cdt * 60); if (rpm > red) { cut = limOn = 1; limT = 0; } }
+    else if (cut) { if (limT > half && (held || rpm < red + band * 0.6f)) { cut = 0; limT = 0; limBang = PV(limiter) > 1.5f || rng.uni() < 0.3f * PV(pops) ? 1 : 0; } }
+    else if ((rpm > red + band && !held) || (limT > half && rpm > red - band * 1.3f)) { limRet = f_clamp(limRet + 9 * f_clamp((half - limT) / half, -1, 1), 0, 26); cut = 1; limT = 0; }
+    else if (rpm < red - band * 5 || thrCmd < 0.1f) limOn = 0;
+  }
+  // traction control: the car asks for less torque right now, and the quickest way is to skip some of the explosions
+  if ((int)(PV(mode) + 0.5f) == 4 && PV(torqueCut) > limSkip) { limSkip = f_min(PV(torqueCut), 1); if (PV(pops) > 0.25f && rng.uni() < cdt * 9 * PV(pops)) limBang = 1; }
+  int cutNow = cut; if (box == 0 && meet > 0 && (omega > drvW * 0.985f || shiftT > whole * 0.8f)) cutNow = 1;
+  if (box == 2 && meet > 0 && phase > 0.3f && rpm > PV(redline) * 0.9f) cutNow = 1;                 // the foot lifts a moment before the clutch goes down: no flare at the top
+  // closed throttle at speed: the injectors stop, unless the owner likes pops
+  if (thrCmd > 0.02f || rpm < PV(idle) * 1.6f + 250) overrun = 0;
+  else if (rpm > PV(idle) * 2.0f + 500) overrun = 1;
+  // a sporty map keeps some fuel and drops some sparks just after lifting off: that is what crackles
+  if (thrCmd > 0.35f && rpm > PV(idle) * 2) popWin = PV(pops) > 0.02f ? 0.3f + 1.3f * PV(pops) : 0; else if (thrCmd < 0.1f && popWin > 0) popWin -= cdt;
+  int over = overrun && PV(fuelCut) > 0.5f && popWin <= 0;
+  cutFuel = over;
+  if (over) cutNow = 1;
+  if (PV(ignition) < 0.5f) cutFuel = 1;
+  diesel = PV(fuel) > 1.5f && PV(fuel) < 2.5f;
+  if (diesel && cutNow) cutFuel = 1;
+  // idle: a model of the air the engine needs, a slow integrator around it, and the spark for quick corrections
+  float idl = PV(idle); rpmF += (rpm - rpmF) * f_min(cdt * f_max(rpm, 200.0f) / 120 * (rpm < rpmF ? 3.0f : 1.6f), 1.0f);
+  if (diesel) {
+    if (thrCmd < 0.03f && running) {
+      float e = (idl - rpm) / idl;
+      if (rpm < idl * 2) idleInt = f_clamp(idleInt + e * cdt * 0.5f, 0.03f, 0.6f);
+      idleAir = f_clamp(idleInt + e * 0.5f, 0.0f, 0.8f);
+    } else idleAir = running ? idleInt * 0.5f : 0.5f;
+  } else {
+    float total = PV(itb) > 0.5f ? idleArea : thrA;
+    float need = Vd * ncyl * idl / 120 * 1.2f * 0.42f * f_clamp(PV(friction), 0.5f, 2.0f) / 239.0f / total;
+    float ov = 0.5f * (PV(inDur) + PV(exDur)) - PV(inCtr) - PV(exCtr);            // wild cams trap more burnt gas: they need more air
+    need *= 1 + 0.022f * f_clamp(ov + 12, 0.0f, 80.0f);
+    float off = (idl - rpmF) / idl;
+    if ((int)(PV(mode) + 0.5f) == 2 || (int)(PV(mode) + 0.5f) == 3) idleInt *= 1 - cdt; else if (thrCmd < 0.03f && running && !overrun) idleInt = f_clamp(idleInt + f_clamp(off, -0.5f, 0.5f) * cdt * (off > 0 ? 1.6f : 0.5f), -0.78f, 2.0f);
+    float e = running ? f_clamp((idl - rpmF) / idl, -0.4f, 0.5f) : 0.6f, x = rpmF / idl;
+    float dash = 1 + 0.6f * f_clamp(x - 1, 0.0f, 2.0f) * f_step(1.7f, 2.8f, x);        // follows the speed down, like a dashpot
+    idleAir = need * f_max(0.12f, 1 + idleInt + e * 1.5f - f_clamp((rpm - rpmF) / idl, -0.4f, 0.4f) + (e > 0.12f ? (e - 0.12f) * 2.5f : 0.0f)) * dash;
+    idleAir *= 1 - f_step(0.02f, 0.2f, thrCmd);
+  }
+  float open = thrCmd < 0.001f ? 0 : 0.988f * f_pow(thrCmd, 2.0f) + 0.012f * f_step(0, 0.06f, thrCmd);
+  if (diesel) open = 1;
+  thrTo = f_min(open + (diesel ? 0 : idleAir), 1.0f);
+  if (cmd > 0.98f && thrCmd > 0.97f) thrTo = 1.0f;
+  if (limRet > 0 && PV(limiter) < 1.5f && !diesel) thrTo *= 1 - 0.022f * limRet;
+  if (cut && !diesel && PV(forced) < 0.5f) thrTo *= 0.35f;                                                 // no sparks, no air: the pause between two beats is a real pause
+  if (PV(limiter) < 0.5f && !diesel && rpm > red * 0.94f) thrTo *= f_clamp(limThr - 9 * (rpm - red) / red, 0.03f, 1.0f);      // the pedal is electronic: it helps the spark hold the speed
+  // mixture
+  float full = f_step(0.62f, 0.95f, thrCmd);
+  curLam = f_lerp(f_lerp(PV(lamIdle), PV(lamPart), f_step(0.01f, 0.15f, thrCmd)), PV(lamFull), full);
+  if (!running) curLam *= 0.85f;
+  float mapR = f_clamp(TV(map), 0.25f, 3.0f);
+  curBurnBase = 50 * PV(burnRate) * fuelBurn * f_pow(f_max(rpm, 300.0f) / 3000, 0.24f) * f_pow(PV(bore) / 86, 0.45f) * f_pow(mapR, -0.12f);
+  curSp = (float)cutNow;
+  // cam phasing and lift switch
+  vvNow = PV(vvt) * f_step(PV(vvtLo) * 0.5f, PV(vvtLo), rpm) * (1 - f_step(PV(vvtHi), PV(redline), rpm)) * f_step(0.05f, 0.4f, thrCmd);
+  vkNow = PV(vvl) > 0.5f && rpm > PV(vvlRpm);
+}
+
+float noise() { return rng.bi(); }
+
+// ---------------------------------------------------------------- main loop
+int run(int frames) {
+  if (frames > MAXN) frames = MAXN;
+  const float pAtm = PV(ambP) * 1e5f;
+  const int forced = (int)(PV(forced) + 0.5f), mode = (int)(PV(mode) + 0.5f);
+  const float Jc = f_max(PV(inertia), 0.002f);
+  const float nzk = 1 - f_exp(-TAU * 1300 * dt), nzh = 1 - f_exp(-TAU * (PV(mufType) > 0.5f ? 1300 : 3200) * dt), nik = 1 - f_exp(-TAU * 1700 * dt), slk = 1 - f_exp(-TAU * 14 * dt);
+  thrK = f_min(dt * (mode == 4 ? 90 : 260), 1.0f);        // a game moves the pedal 60 times a second: smooth that too
+  const float bovArea = 7.5e-4f * PV(compDia) * PV(compDia) / 2800;
+  const float micScale = 1.2f / (4 * PI * 1.0f);     // pressure at one metre from a pulsating source
+  int bad = 0;
+  for (int f = 0; f < frames; f++) {
+    if ((++clk & 7) == 0) control();
+    thrEff += (thrTo - thrEff) * thrK;               // a real plate has no steps: moving it 6000 times a second made it ring
+    float rpm = omega * 9.5493f;
+    int fuelCutWas = cutFuel; int sparkCut = curSp > 0.5f; int cutSave = cut; if (sparkCut) cut = 1;
+
+    // advance the crank
+    float dDeg = omega * dt * 57.29578f;
+    theta += dDeg; if (theta >= 720) theta -= 720;
+    float th = (float)theta;
+
+    for (int i = 0; i < nres; i++) res[i].prim();
+
+    // cylinders (they also set the fluxes at the valve ends of their pipes)
+    float W = 0; dpSum = 0; lastTorque = 0;
+    for (int i = 0; i < ncyl; i++) stepCyl(cyl[i], th, dDeg, vkNow, vvNow, W);
+    cut = cutSave;
+
+    // every other pipe end faces a volume
+    float qEx[2] = {0, 0}, qIn = 0, vEx[2] = {0, 0}, mEx[2] = {0, 0}, vIn = 0;
+    for (int i = 0; i < npipe; i++) {
+      Pipe& p = pipe[i];
+      for (int s = 0; s < 2; s++) {
+        End& e = p.e[s]; if (e.kind != BC_RES) continue;
+        int c = s ? p.off + p.n - 1 : p.off; float v = s ? -vel[c] : vel[c];
+        Res& r = res[e.idx]; float p0 = r.p, T0 = r.T; if (r.junc) continue;
+        if (e.radiates) {
+          float Z = f_sqrt(p.g * prs[c] * rho[c]), inc = 0.5f * (prs[c] - pAtm - Z * v);
+          e.lp += (inc - e.lp) * e.lpk; p0 = pAtm + (inc - e.lp) * 0.9f + (p.g > 1.36f ? PV(ram) : 0); T0 = PV(ambT);
+        }
+        float cdaKeep = e.cda; if (e.throttled > 0.5f) e.cda = e.A * f_clamp(thrEff, 0.0002f, 1.0f) * 0.93f;
+        pipeEnd(e, p, rho[c], v, prs[c], p0, T0);
+        e.cda = cdaKeep;
+        r.dm -= e.mdot; r.dE -= e.Fe * e.A;
+        if (e.radiates) {
+          float q = -e.v * e.A;
+          if (p.type == 0 || p.type == 6) { qIn += q - e.qPrev; vIn += f_abs(e.v) * e.A; }
+          else {
+            int l = p.type == 1 ? (cylIn[p.owner].line > 0.5f ? 1 : 0) : p.owner;
+            float dq = q - e.qPrev, M = f_abs(e.v) / 340; M /= f_sqrt(f_sqrt(1 + 40 * M * M * M * M));
+            e.qSlow += (q - e.qSlow) * slk; float beat = f_abs(q - e.qSlow) / (f_abs(e.qSlow) + 0.02f * e.A * 340); beat = f_min(beat, 2.0f);      // how much the flow comes in bursts
+            qEx[l] += dq; vEx[l] += M * M * M * e.A * (0.12f + beat); mEx[l] = f_max(mEx[l], M);
+          }
+          e.qPrev = q;
+        }
+      }
+    }
+
+    // Where pipes meet: one common pressure, no mass left behind (constant-pressure junction).
+    // Gas that leaves the junction has the junction's own density, whatever fills the pipe it goes into.
+    for (int it = 0; it < 2; it++) {
+      for (int i = 0; i < nj; i++) { Res& r = res[jRes[i]]; r.jn = r.jd = r.jm = r.jh = 0; }
+      for (int k = 0; k < nje; k++) {
+        Pipe& p = pipe[jeP[k]]; int s = jeS[k]; End& e = p.e[s]; Res& r = res[e.idx];
+        int c = s ? p.off + p.n - 1 : p.off; float ro = rho[c], pr = prs[c], v = s ? -vel[c] : vel[c], Zi = 1 / f_sqrt(p.g * pr * ro);
+        float w = e.A * (e.v > 0 ? r.p / (R * r.T) : ro); r.jn += w * (pr * Zi - v); r.jd += w * Zi; e.lp0 = v - pr * Zi; e.lp1 = Zi;
+      }
+      for (int i = 0; i < nj; i++) { Res& r = res[jRes[i]]; r.p = f_clamp(r.jn / r.jd, 3000.0f, 3e7f); }
+      for (int k = 0; k < nje; k++) { Pipe& p = pipe[jeP[k]]; End& e = p.e[jeS[k]]; Res& r = res[e.idx]; e.v = f_clamp(e.lp0 + r.p * e.lp1, -800.0f, 13.0f * f_sqrt(r.T)); }      // never faster than two thirds of sound on the way in
+    }
+    for (int k = 0; k < nje; k++) {                  // first what arrives...
+      Pipe& p = pipe[jeP[k]]; int s = jeS[k]; End& e = p.e[s]; Res& r = res[e.idx]; e.pb = r.p;
+      if (e.v > 0) continue;
+      int c = s ? p.off + p.n - 1 : p.off; float ro = rho[c], a = f_sqrt(p.g * prs[c] / ro); e.v = f_max(e.v, -0.98f * a);
+      float h = p.cp * prs[c] / (ro * R) + 0.5f * e.v * e.v; e.Fm = ro * e.v; e.mdot = e.Fm * e.A; e.Fp = r.p + e.Fm * e.v; e.Fe = e.Fm * h; r.jm -= e.mdot; r.jh -= e.mdot * h;
+    }
+    for (int i = 0; i < nj; i++) { Res& r = res[jRes[i]]; r.jn = 0; if (r.jm > 1e-9f) { r.jh /= r.jm; r.T = r.jh / 1157; } else r.jh = r.T * 1157; }
+    for (int k = 0; k < nje; k++) { End& e = pipe[jeP[k]].e[jeS[k]]; if (e.v > 0) res[e.idx].jn += e.v * e.A; }
+    for (int k = 0; k < nje; k++) {                  // ...then what leaves, sharing exactly that mass
+      End& e = pipe[jeP[k]].e[jeS[k]]; if (e.v <= 0) continue; Res& r = res[e.idx];
+      e.Fm = r.jm / r.jn * e.v; e.mdot = e.Fm * e.A; e.Fp = r.p + e.Fm * e.v; e.Fe = e.Fm * r.jh;
+    }
+
+    // throttle plate between airbox (or charge pipe) and plenum
+    if (rPlen != rAtm) {
+      float cda = PV(itb) > 0.5f ? thrA * 1.6f : thrA * thrEff;
+      float md = orifice(cda, res[rChg].p, res[rChg].T, res[rPlen].p, res[rPlen].T, 1.4f);
+      moveGas(rChg, rPlen, md);
+      vIn += f_abs(md) * 0.4f;
+    }
+    if (forced) {
+      float rj = mode == 2 && PV(clutchIn) > 0.5f ? 0.08f : 1.0f;    // clutchIn doubles as "fast settle" on the dyno
+      int n = forced == 1 ? nLine : 1; for (int l = 0; l < n; l++) boostStep(l, rj);
+      // blow-off valve
+      float dp = res[rChg].p - res[rPlen].p, want = (PV(bov) > 0.5f && forced != 2 && thrEff < 0.25f && dp > 2.2e4f && res[rChg].p - pAtm > 9e3f) || (forced == 2 && dp > 4e4f) ? 1.0f : 0.0f;
+      bovOpen += (want - bovOpen) * dt * (want > bovOpen ? 220 : 35);
+      if (bovOpen > 0.004f) {
+        int to = PV(bov) > 1.5f ? rAtm : rBox; float m = orifice(bovArea * bovOpen, res[rChg].p, res[rChg].T, res[to].p, res[to].T, 1.4f);
+        moveGas(rChg, to, m); { float d = f_clamp((res[rChg].p - res[to].p) * 1e-5f - 0.04f, 0, 1.5f); bovJet = forced == 2 ? 0 : d * f_sqrt(d) * bovOpen; }      // loud while the pressure is high, gone when it has fallen
+      } else bovJet = 0;
+    }
+
+    // unburned mixture in the exhaust can light up
+    int nl = PV(exMode) < 0.5f ? 0 : nLine;
+    for (int l = 0; l < nl; l++) {
+      float V = (PV(colLen) + PV(midLen)) * 1e-3f * PI * 0.25f * PV(colDia) * PV(colDia) * 1e-6f + PV(mufVol) * 1e-3f * 0.4f + 1e-3f;
+      float fl = f_abs(pipe[cyl[0].exPipe].e[0].mdot);
+      (void)fl;
+      float leak = dt * (2.5f + omega * Vd * ncyl / (4 * PI) / V * 0.5f / nLine);
+      fuelPoolF[l] -= fuelPoolF[l] * leak; fuelPoolA[l] -= fuelPoolA[l] * leak;
+      float burn = f_min(fuelPoolF[l], fuelPoolA[l] / fuelAFR);
+      Res& r = res[rColl[l]]; float e = burn * fuelLHV / V;      // J per m3 waiting to burn
+      if (popT[l] <= 0 && e > 7e3f && r.T > 620 && PV(pops) > 0.01f && ((thrCmd < 0.12f && rpm > PV(idle) * 1.6f + 500) || limBang)) {   // lifting off, or when the limiter gives the spark back
+        float rate = f_min((e - 9e3f) * 2.2e-4f, 26.0f) * f_step(640, 900, r.T);
+        if (limBang || rng.uni() < rate * dt) { limBang = 0; popE[l] = burn * fuelLHV * (0.25f + 0.5f * rng.uni()) * f_min(0.35f + PV(pops), 1.2f); popT[l] = 0.0012f + 0.0016f * rng.uni(); popE[l] = f_min(popE[l], 420.0f) / popT[l]; popPipe[l] = rng.uni() < 0.45f ? pipCol[l] : pipMid[l]; { int n = pipe[popPipe[l]].n; popCn[l] = 2 + (int)(n * 0.45f); popC0[l] = (int)(rng.uni() * (n - popCn[l])); } fuelPoolF[l] -= burn * 0.8f; fuelPoolA[l] -= burn * 0.8f * fuelAFR; popFlash = 1; }
+      }
+      if (popT[l] > 0) {                                // the burning pocket fills a stretch of pipe
+        popT[l] -= dt; Pipe& q = pipe[popPipe[l]]; float vol = 0; int a = q.off + popC0[l], b = a + popCn[l];
+        for (int i = a; i < b; i++) vol += q.dx * areaF[i];
+        float de = f_min(popE[l] / vol, 1.3e8f) * dt; for (int i = a; i < b; i++) prs[i] += de * (q.g - 1);
+      }
+    }
+    if (nl == 0) { fuelPoolF[0] = fuelPoolA[0] = fuelPoolF[1] = fuelPoolA[1] = 0; }
+    popFlash *= 1 - dt * 9;
+
+    stepCells(16, cellSplit, 0, pipeSplit, 1.4f); stepCells(cellSplit, ncell, pipeSplit, npipe, 1.33f);
+    for (int i = 0; i < nres; i++) { Res& r = res[i]; if (!r.fixed && !r.junc) { r.m = f_max(r.m + r.dm * dt, 1e-8f); r.E = f_max(r.E + r.dE * dt, 10.0f * r.V); if (r.g < 1.36f && r.V > 1e-3f) r.E -= r.E * dt * 1.2f * f_clamp((r.T - 500) / 1000, 0, 1); } r.dm = r.dE = 0; }
+
+    // crank dynamics
+    float Sp = 2 * PV(stroke) * 1e-3f * omega / TAU;
+    float fm = (0.32f + 0.045f * Sp + 0.0011f * Sp * Sp + 0.0045f * TV(pmax)) * 1e5f * PV(friction);
+    float tf = fm * Vd * ncyl / (4 * PI), tg = dDeg > 1e-6f ? W / (dDeg * 0.0174532925f) : 0;
+    if (dDeg <= 1e-6f) { tg = 0; for (int i = 0; i < ncyl; i++) { } }
+    float net = tg + lastTorque - tf * f_clamp(omega * 0.5f, 0, 1);
+    float load = 0;
+    if (PV(starter) > 0.5f && rpm < 420) net += f_clamp((330 - rpm) / 130, 0, 1) * (6 + (diesel ? 520 : 330) * Vd * ncyl * 1e3f / f_sqrt((float)ncyl));
+    if (wantGear != curGear && shiftT <= 0) { curGear = wantGear; }
+    int gsel = mode == 4 ? (int)(PV(gearNo) + (PV(gearNo) < 0 ? -0.5f : 0.5f)) : (int)(PV(gear) + 0.5f);
+    if (gsel != wantGear) { wantGear = gsel; shiftT = mode != 4 ? 0.13f : PV(assist) > 0.5f && curGear && gsel ? f_clamp(PV(shiftMs) * 1e-3f, 0.03f, 1.5f) : 0; if (mode == 4 && shiftT > 0) { syncTo = gsel > curGear ? 1 : -1; syncT = shiftT + 0.36f; } }
+    if (running && !diesel && thrCmd < 0.03f && (mode < 2 || mode == 4) && PV(ignition) > 0.5f && PV(starter) < 0.5f) {
+      // the quick part of idle control: spark reserve and alternator load push gently towards the target speed
+      float e = f_clamp((PV(idle) - rpm) / PV(idle), -0.5f, 0.5f), way = 1 - f_step(0.35f, 0.5f, -e);
+      net += f_clamp(e * 55, e > 0 ? 0 : -9.0f, 14.0f) * Vd * ncyl * 1e3f * way * f_step(0.35f, 0.6f, rpm / PV(idle));
+    }
+    float slip = 0;
+    if (mode == 4) {
+      // The game owns the car, the engine owns itself, the clutch joins them. The gearbox speed arrives once per frame:
+      // follow it along a smooth curve, or every frame would be heard.
+      float want = PV(driveW), wn = 160; drvA += dt * (wn * wn * (want - drvW) - 1.7f * wn * drvA); drvW += dt * drvA;
+      float cap = 2.0f * f_max(Vd * ncyl * 1e3f, 0.1f) * 120 * (1 + 1.3f * (forced ? PV(boost) : 0)) * f_clamp(1.15f - 1.2f * PV(clutchPed), 0, 1);
+      if (curGear == 0) cap = 0;
+      if (PV(assist) > 0.5f) {
+        if (drvW < PV(idle) * 0.1047f * 1.05f) cap *= 0.55f * f_step(PV(idle) * 1.05f, f_max(PV(idle) * 2.6f, PV(redline) * 0.42f), rpm);      // slips off the line, and lets go before the engine stalls
+        const int box = (int)(PV(shiftKind) + 0.5f);
+        if (shiftT > 0 && box == 1) {                       // the converter and its clutches never let go: they pass the torque on while the engine slides to the new speed
+          const float gap = f_abs(omega - drvW), pull = Jc * gap / f_max(shiftT, 0.05f); cap = f_min(cap, syncTo > 0 ? f_max(TV(torque), 0) + pull : 0.5f * pull + 5);
+        }
+        else if (shiftT > 0 && box == 2) { const float k = shiftT / f_max(PV(shiftMs) * 1e-3f, 0.03f); cap *= k > 0.45f ? 0 : 0.34f * (1 - k / 0.45f); }
+        else if (shiftT > 0.03f) cap *= 0.15f; else if (syncT > 0.03f && syncTo < 0 && omega < drvW * 0.97f) cap *= 0.22f;      // the blip is at work
+        else if (f_abs(omega - drvW) > 15 && lockF < 0.5f) { slipT += dt; cap *= f_min(0.4f + slipT * 5, 1.0f); } else slipT = 0;      // brings the two speeds together without a kick, but never slides for long
+      }
+      clutchCap += (cap - clutchCap) * f_min(dt * 200, 1.0f);
+      // a clutch disc is held by springs: pulses go through softened, and a sudden pedal makes the car nod
+      float sp = omega - drvW, ck = Jc * 4900, cc = Jc * 126 + 0.5f; clutchPhi += sp * dt; float ts = clutchPhi * ck + sp * cc, hold = 1;
+      if (ts > cap || ts < -cap) { ts = f_clamp(ts, -cap, cap); clutchPhi = f_clamp((ts - sp * cc) / ck, -cap / ck, cap / ck); hold = cap > 1 && f_abs(sp) < 6 ? 1 : 0; }
+      clutchT += (ts - clutchT) * f_min(dt * 120, 1.0f); lockF += (hold - lockF) * f_min(dt * 90, 1.0f);
+      omega = f_max(0.0f, omega + (net - ts - PV(load) * f_clamp(omega * 0.1f, -1, 1)) / Jc * dt);
+      if (omega < 6 && PV(starter) < 0.5f) omega *= 1 - dt * 8;
+    } else if (mode == 3) {                                 // the game owns the speed: follow it closely, without steps
+      omega = f_max(omega + (PV(holdRpm) * 0.104719755f - omega) * f_min(dt * 55, 1.0f), 1.0f);
+    } else if (mode == 2) {
+      // the dyno holds the speed: approach the target at a limited rate
+      float tgt = PV(holdRpm) * 0.104719755f, lim = 900 * dt; float d = f_clamp(tgt - omega, -lim, lim);
+      omega = f_max(omega + d, 1.0f);
+    } else {
+      if (mode == 1) {
+        static const int gi[9] = {0, P_g1, P_g2, P_g3, P_g4, P_g5, P_g6, P_g7, P_g8};
+        float mv = PV(mass), drag = 0.6f * PV(cda) * wheelV * wheelV + (wheelV > 0.05f ? 0.012f * mv * 9.81f : 0) + PV(brake) * mv * 8.0f * (wheelV > 0.05f ? 1 : 0);
+        float F = -drag;
+        if (curGear > 0 && shiftT <= 0.03f) {
+          float G = P[gi[curGear]] * PV(finalG), wt = wheelV / PV(wheelR) * G;
+          float cap = 1.8f * f_max(Vd * ncyl * 1e3f, 0.1f) * 115 * (1 + 1.2f * (forced ? PV(boost) : 0));
+          float eng = wt > PV(idle) * 0.1047f * 1.05f ? 1.0f : f_step(PV(idle) * 1.1f, f_max(PV(idle) * 2.6f, PV(redline) * 0.42f), rpm);
+          float ts = f_clamp((omega - wt) * (Jc * 900 + 2), -cap * eng, cap * eng); slip = ts; load = ts;
+          F += ts * G / PV(wheelR) * 0.93f;
+        }
+        wheelV = f_max(0.0f, wheelV + F / mv * dt);
+      } else wheelV *= 1 - dt * 0.4f;
+      omega = f_max(0.0f, omega + (net - load - PV(load) * f_clamp(omega * 0.1f, -1, 1)) / (Jc + PV(loadJ)) * dt);
+      if (omega < 6 && PV(starter) < 0.5f) omega *= 1 - dt * 8;
+    }
+    (void)slip; (void)fuelCutWas;
+    if (rpm > PV(idle) * 0.55f && PV(ignition) > 0.5f) running = 1; if (rpm < 120) running = 0;
+
+    // per-cycle averages
+    cycW += W + lastTorque * dDeg * 0.0174532925f; cycAng += dDeg; cycFr += fm * dDeg; cycTime += dt; vibr = tg;
+    TV(tInst) = tg + lastTorque - tf; { float d = TV(tInst) - TV(torque); shake += (d * d - shake) * f_min(dt * 12, 1.0f); }
+    if (cycAng >= 720) {
+      float fmA = cycFr / cycAng, disp = Vd * ncyl, wf = fmA * disp;
+      TV(torque) = (cycW - wf) / (4 * PI); TV(power) = TV(torque) * omega * 1e-3f;
+      TV(imep) = cycW / disp * 1e-5f; TV(fmep) = fmA * 1e-5f; TV(bmep) = TV(imep) - TV(fmep);
+      TV(ve) = cycAir / (disp * pAtm / (R * PV(ambT))); TV(pmax) = cycPk * 1e-5f;
+      TV(egt) = cycEgtM > 0 ? cycEgtE / cycEgtM : 300; TV(air) = cycAir / cycTime * 1e3f; TV(fuelFlow) = cycFuel / cycTime * 1e3f;
+      TV(bsfc) = TV(power) > 0.5f ? cycFuel / cycTime * 3.6e6f / TV(power) : 0;
+      TV(knock) = cycKnock; TV(misfire) = cycMis; TV(cycles) += 1;
+      if (cycKnock <= 0) knockRet = f_max(0.0f, knockRet - (mode == 2 ? 0.5f : 0.22f));
+      TV(residual) = cyl[0].residual * 100; TV(ca50) = cyl[0].ca50; TV(retard) = knockRet; TV(adv) = curAdv;
+      TV(lambda) = diesel ? (cycFuel > 0 ? cycAir / (cycFuel * fuelAFR) : 9) : curLam;
+      cycW = cycAng = cycAir = cycFuel = cycEgtE = cycEgtM = cycPk = cycFr = cycKnock = cycTime = cycMis = 0;
+    }
+    float mapNow = (rPlen == rAtm ? prs[pipe[cyl[0].inPipe].off + pipe[cyl[0].inPipe].n / 2] : res[rPlen].p) * 1e-5f;
+    TV(map) += (mapNow - TV(map)) * dt * 25;
+
+#if EAES_VISUALS
+    // scope of cylinder 1
+    if (!blind) {
+      Cyl& c = cyl[0]; float a = th - c.offs; if (a < 0) a += 720; int k = (int)a; if (k > 719) k = 719; if (k < 0) k = 0;
+      Pipe &pi = pipe[c.inPipe], &pe = pipe[c.exPipe];
+      scope[SC_P][k] = c.p * 1e-5f; scope[SC_VOL][k] = c.V * 1e6f; scope[SC_LI][k] = c.liftIn; scope[SC_LE][k] = c.liftEx;
+      scope[SC_PIN][k] = prs[pi.off + pi.n - 1] * 1e-5f; scope[SC_PEX][k] = prs[pe.off] * 1e-5f; scope[SC_MIN][k] = c.mdIn * 1e3f; scope[SC_MEX][k] = c.mdEx * 1e3f; scope[SC_T][k] = c.T; scope[SC_XB][k] = c.burning == 1 ? c.xb : (c.fired && c.prevB > 0 && c.prevB < 140 ? 1.0f : 0.0f);
+    }
+
+    if (!blind) {
+      int b = (int)(th * SNB / 720.0f); if (b >= SNB) b = SNB - 1; if (b < 0) b = 0;
+      if (b != snapBin) {
+        snapBin = b; int k = 0;
+        for (int i = 0; i < npipe; i++) { Pipe& q = pipe[i]; for (int j = 0; j < q.n && k < SNC; j++) snap[b][k++] = prs[q.off + j] * 1e-5f; }
+        snapCells = k;
+      }
+    }
+#endif
+
+    // ------------------------------------------------ sound, in pascal at one metre
+    // Loud waves travel faster at their crest than at their foot, so on the way out every pulse grows a steep front: it is what
+    // makes a hard-working engine rasp. Pipes made of 3 cm cells lose part of it, and it is put back here.
+    float raw[2]; exAt = (exAt + 1) & 63;
+    for (int l = 0; l < 2; l++) {
+      exQ[l] += qEx[l] - exQ[l] * slk; exLine[l][exAt] = exQ[l] * steepA;                  // speed of the gas at the mouth, without its steady part
+      float d = f_clamp(steepD - steepK * exU[l], 2.0f, 60.0f); int i = (int)d; float t = d - i, a = exLine[l][(exAt - i + 1) & 63], b = exLine[l][(exAt - i) & 63], c = exLine[l][(exAt - i - 1) & 63], e = exLine[l][(exAt - i - 2) & 63];
+      float u = b + 0.5f * t * (c - a + t * (2 * a - 5 * b + 4 * c - e + t * (3 * (b - c) + e - a))), y = (u - exU[l]) * soundK; exU[l] = u;
+      float n = noise() * nzS * vEx[l] * 0.25e5f;                                      // the bursts of the jet itself
+      exNz[l] += (n - exNz[l]) * nzk; exN2[l] += (exNz[l] - exN2[l]) * nzh;
+      if (coarse) y = fill[l].run(y);
+      raw[l] = edge[l].run(y) + exN2[l];
+    }
+    if (nLine == 2 || PV(exMode) < 0.5f) {
+      // Two tailpipes are never at the same distance from you. The far one arrives a little later and a little softer, so the
+      // rhythm of each bank stays audible: without this the two banks of a V8 or a V12 cancel out and only the top note is left.
+      exFar[farAt] = raw[1]; float far = exFar[(farAt - farN) & 127]; farAt = (farAt + 1) & 127;
+      float near = 0.92f - 0.34f * (farG - 0.55f), wide = 0.44f + 0.3f * (farG - 0.55f);
+      outEx[0][f] = raw[0] * near + far * wide * farG * 1.4f; outEx[1][f] = raw[0] * wide + far * near * (0.3f + 0.7f * farG);
+    } else outEx[0][f] = outEx[1][f] = raw[0] * 0.72f;
+    inLp += (qIn * sr * micScale - inLp) * 0.8f; inNz += (noise() * nzS * vIn * 0.3f - inNz) * nik;
+    outIn[f] = edge[2].run(inLp) + inNz;
+
+    // block: cylinder pressure steps, valve seating and gears. Broad and dull: a block is bolted to a car, it does not ring.
+    float rr = rpm * 1e-3f;
+    for (int i = 0; i < ncyl; i++) {
+      Cyl& c = cyl[i];
+      if (prevSeat[i] > 0 && c.liftIn <= 0) tick += (0.75f + 0.25f * noise()) * (0.12f + 0.10f * rr);
+      if (prevSeat[i + MAXCYL] > 0 && c.liftEx <= 0) tick += (0.75f + 0.25f * noise()) * (0.12f + 0.10f * rr);
+      prevSeat[i] = c.liftIn; prevSeat[i + MAXCYL] = c.liftEx;
+    }
+    blockLp += (dpSum * 1e-5f * (sr / 48000.0f) - blockLp) * 0.35f;
+    blockHp += (blockLp - blockHp) * 0.06f;
+    float ex = (blockLp - blockHp) * (diesel ? 1.6f : 5.5f) + tick * 5.0f; tick *= 0.55f;
+    float me = bpm[0].run(ex) * 0.75f + bpm[1].run(ex) * 0.65f + bpm[2].run(ex) * 0.45f + bpm[3].run(ex) * 0.30f + bpm[4].run(ex) * 0.17f + bpm[5].run(ex) * 0.10f;
+    if (diesel) me += dieselVoice(th, blockLp);
+    if (PV(gearWhine) > 0 && (mode == 1 || mode == 4)) {
+      // gear teeth: a thin line that follows the shafts and leans on the torque
+      static const float teeth[8] = {0, 13, 17, 21, 25, 28, 31, 33}; int g = mode == 1 ? curGear : (int)f_clamp(PV(gearNo) < 0 ? 1 : PV(gearNo), 0, 7);
+      float sh = mode == 1 ? omega : drvW, tq = f_abs(mode == 1 ? slip : clutchT) / (Vd * ncyl * 1e3f * 100 + 1); meN += (noise() * nzS - meN) * f_min(120 * dt, 1.0f);
+      if (g > 0) { for (int k = 0; k < 2; k++) { meP[k] += sh * dt * (k ? 9.7f : teeth[g]); meP[k] = wrap(meP[k]); } float a = PV(gearWhine) * f_sqrt(f_min(tq, 2.0f) + 0.05f) * f_min(sh / 500, 1.6f) * (1 + f_clamp(meN * 8, -0.5f, 0.5f)); me += (f_sinq(meP[0]) + 0.35f * f_sinq(wrap(2 * meP[0])) + 0.5f * f_sinq(meP[1])) * a * 1.4f; }
+    }
+    outMe[f] = me; outBo[f] = 0;
+    if (forced) { const float x = outEx[clk >> 6 & 1][f] + 0.7f * outIn[f] + 0.45f * me; lvSq += (x * x - lvSq) * f_min(dt * 9, 1.0f); outBo[f] = boostVoice(forced); }
+    TV(ampEx) += (f_abs(outEx[0][f]) - TV(ampEx)) * dt * 8; TV(ampIn) += (f_abs(outIn[f]) - TV(ampIn)) * dt * 8; TV(ampMe) += (f_abs(me) - TV(ampMe)) * dt * 8;
+    if (broken(omega) || broken(cyl[0].p) || broken(raw[0]) || broken(me)) { bad = 1; break; }
+  }
+  if (bad) { for (int i = 0; i < frames; i++) outEx[0][i] = outEx[1][i] = outIn[i] = outMe[i] = outBo[i] = 0; build(sr, 0); return -1; }
+  TV(clutchTq) = clutchT; TV(clutchMax) = clutchCap; TV(lock) = lockF; TV(shake) = f_sqrt(f_max(shake, 0)); TV(shifting) = shiftT > 0 ? 1.0f : 0.0f;
+  TV(rpm) = omega * 9.5493f; TV(theta) = (float)theta; TV(boost) = forced ? (res[rChg].p - pAtm) * 1e-5f : 0;
+  TV(turboRpm) = turboW[0] * 9.5493f; TV(wastegate) = wgPos[0]; TV(speed) = wheelV * 3.6f; TV(gear) = (float)curGear; TV(running) = (float)running; TV(cut) = (float)(cut || (limOn && limSkip > 0.3f));
+  TV(pop) = popFlash; TV(thr) = thrEff;
+  TV(collP) = PV(exMode) > 0.5f ? res[rColl[0]].p * 1e-5f : 1; TV(collT) = PV(exMode) > 0.5f ? res[rColl[0]].T : cyl[0].T;
+  return frames;
+}
+
+void init() {
+  if (!rng.s) rng.s = 2463534242u;
+  for (int i = 0; i < P_COUNT; i++) P[i] = P_DEF[i];
+  for (int i = 0; i < T_COUNT; i++) T_[i] = 0;
+  for (int i = 0; i < MAXCYL; i++) { cylIn[i].bank = 0; cylIn[i].fire = i * 180.0f; cylIn[i].line = cylIn[i].group = 0; }
+}
+};   // struct Engine
+
+#include "spec.inc"
+#include "api.inc"

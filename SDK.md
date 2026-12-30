@@ -1,0 +1,182 @@
+# EAEngineSim in your game
+
+An engine for car games. You give it the numbers of an engine; every frame your car tells it what it is doing (throttle, gear, wheel speed, slip, load, air) and it answers with torque at the wheels, revs, consumption, flames, and the sound. Everything comes from one simulation, so what you hear is what pushes the car. No recordings, no licences to clear.
+
+```
+your game                                         EAEngineSim
+  driver       throttle, clutch, gear      ─┐
+  wheels       speed, slip, load            ├──▶  gas, combustion, turbo, crankshaft, clutch
+  aerodynamics air speed, downforce         │              │                    │
+  weather      temperature, pressure       ─┘              ▼                    ▼
+  wheels, body, camera, controller  ◀──  torque, inertia, revs, fuel, flames   sound
+```
+
+| You have | Use |
+| --- | --- |
+| C, C++, Unreal, Godot, anything that calls C | `core/eaenginesim.h` |
+| Unity | `unity/EAEngineSim.cs` and the library |
+| A browser game | `docs/js/game.js` |
+| Any game engine, no code to compile | WAV loops exported from the page |
+
+## C and C++
+
+Add `core/eaenginesim.cpp` to your project and include `eaenginesim.h`. It needs C++17 and nothing else.
+
+```c
+#include "eaenginesim.h"
+
+eaes_engine* e = eaes_create(48000, EAES_MEDIUM);
+eaes_load_car(e, "ferrari-812-superfast");
+eaes_start(e);
+
+// every frame: what the car is doing...
+eaes_input in; eaes_input_init(&in);          // sensible values for whatever you leave out
+in.throttle    = pedal;                             // 0..1
+in.gear        = gear;                              // -1, 0, 1, 2...
+in.gear_ratio  = gearbox[gear] * final_drive;
+in.wheel_speed = wheels;                            // driven wheels, rad/s
+in.air_speed   = speed + head_wind;                 // m/s
+eaes_update(e, &in);
+
+// ...and what the engine does to the car
+eaes_output out; eaes_get_output(e, &out);
+wheels = eaes_step_wheels(&out, wheels, torque_of_tyres_and_brakes, wheel_inertia, dt);
+
+// audio callback
+eaes_render(e, buffer, frames, 2);               // interleaved, about -1..1
+```
+
+`examples/render.cpp` is a complete car in forty lines: weight, tyres that slide, drag, downforce, six gears.
+
+### What each input changes
+
+| Input | What it does |
+| --- | --- |
+| `wheel_speed`, `gear_ratio` | The engine is tied to the wheels by a clutch with springs. Wheelspin makes the revs jump, a locked wheel drags them down, a bump that lightens the wheels is heard. |
+| `clutch`, `gear`, `assist` | With `assist` the clutch slips off the line and never stalls, and a change of `gear` is carried out the way that car does it (see Gearboxes). Set it to 0 and the driver does everything, stalling included. |
+| `torque_cut` | Skips a share of the explosions, right now. For traction control: quicker than the throttle, and you hear it. |
+| `rev_limit` | A lower rev limit for as long as you want: launch control with the clutch pressed, pit lane limiter, an engine that is overheating. 0 is the engine's own. |
+| `air_speed` | Pushes a little more air into the intake. |
+| `air_temperature`, `air_pressure` | Thin mountain air: less power, a different voice, more work for the turbo. |
+
+### Gearboxes
+
+The cars of the list know their own gearbox. For yours, set two numbers:
+
+| `eaes_set_param(e, "shiftKind", x)` | How it changes |
+| --- | --- |
+| 0 | Two clutches, a robot or a sequential: spark off until the engine has come down to the new gear, a blip on the way down. |
+| 1 | Automatic with a torque converter: less gas, and the clutches never let go. No pause, no bang. |
+| 2 | By hand: gas off, clutch down, lever, clutch up, gas on. |
+
+`"shiftMs"` is how long it takes, 30 to 1500 ms. While it lasts `out.shifting` is 1: wait for the end before asking for another gear.
+
+### Moving the wheels
+
+`eaes_step_wheels()` moves the driven wheels with the engine attached to them. It stays steady when the clutch bites and when the audio thread answers late: in `tests/test.cpp` a 911 GT3 RS and a Chiron reach 100 km/h in the same time, within 8 %, from 240 down to 15 frames a second and with answers up to 40 ms old.
+
+If your wheels belong to a physics engine that only accepts a torque, use `eaes_wheel_torque()`. It works from 60 steps a second up; below that prefer the first one.
+
+### Your own engines
+
+From the data sheet. What makers do not publish (cams, ducts, turbine) is found by the library, until the simulated engine gives the declared figures:
+
+```c
+eaes_spec s; eaes_spec_init(&s);
+s.layout = "v8f";                                   // or cylinders, bank_angle, firing
+s.bore_mm = 94; s.stroke_mm = 81; s.compression = 12.5f; s.redline_rpm = 9000;
+s.power_kw = 419; s.power_rpm = 9000; s.torque_nm = 540; s.torque_rpm = 6000;
+s.place = EAES_MID;
+float error = eaes_load_spec(e, &s);             // largest gap left: 0.01 is 1 %
+```
+
+Tried on 95 engines, from a 125 cc scooter to a 13-litre truck and a V10 of Formula 1: half of them end within 0.9 % of the declared figures, 80 within 3 %, the worst at 13 %. It takes about three seconds, so do it once (`examples/from_data.cpp`), keep `eaes_save_text()`, and load that in the game with `eaes_load_text()`.
+
+Or build it by ear on the page: Sound tab, "Engine file".
+
+### More
+
+**Only the engine.** Tyres, wind, road and gearbox noise are not in the sound: they belong to your game. Downforce, drag and grip still reach the engine through `wheel_speed`: your car slows down or grips more, and the revs follow.
+
+**3D sound.** `eaes_render_stems()` gives exhaust, intake, engine block and boost apart, in mono.
+
+**Turbo and supercharger.** They have a source of their own, `EAES_BOOST`: whistle, rush of air, blow-off and flutter of a turbo, whine of a supercharger. `eaes_set_mix(e, EAES_BOOST, 1.5f)` raises it, 0 takes it away. `eaes_set_param(e, "bov", x)` chooses the blow-off valve: 0 none (it flutters), 1 back into the intake, 2 to the open air.
+
+**Effects.** The output carries `flame` (jumps up when unburnt fuel goes off in the exhaust), `exhaust_temp_c`, `shake_nm` and `firing_hz` for rumble and camera, `fuel_g_s`, `limiter`, `knock`.
+
+**Rev limiter.** It beats by itself in the loop. `eaes_set_param(e, "limiter", 0..2)` chooses gentle, fast or hard, `"limHz"` the rhythm. If you use `eaes_set_rpm()`, let the revs go a little past `redline` to hear it.
+
+**Tone.** `"edge"` (0 to 2) sharpens or softens the voice, `"cyclic"` makes it more or less regular.
+
+**Only the sound.** If your car already has an engine model, skip the loop: `eaes_set_throttle()` and `eaes_set_rpm()` every frame. `eaes_measure_torque()` gives the torque curve, so that the car drives the way it sounds.
+
+**Threads.** Call everything from the game thread, and render from the audio thread. Time passes only when you render: with the sound off call `eaes_render(e, NULL, frames, 2)`. While an engine is being swapped the render call returns silence for a few milliseconds.
+
+### How much it costs
+
+Engines one core can run at the same time, measured with `render --bench` on a 2.6 GHz Xeon server, built with AVX2:
+
+| | High | Medium | Low |
+| --- | --- | --- | --- |
+| Four cylinders (Fiat Panda) | 9 | 24 | 40 |
+| Six cylinders (911 GT3 RS) | 7 | 17 | 28 |
+| Twelve cylinders (812 Superfast) | 4 | 10 | 17 |
+
+Torque is the same at every level. What changes is the detail above a few kilohertz. A good rule: high for the player's car, medium for the cars nearby, low for the rest, recorded loops far away. `eaes_set_quality()` can be called while the engine runs.
+
+An engine takes about 200 KB of memory. The library with its 264 cars is about 310 KB.
+
+### Build and try
+
+```
+cmake -B build && cmake --build build --config Release
+build/render ferrari-812-superfast drive.wav     # start, blips, full throttle through the gears
+build/render                                     # list of the cars
+build/render --bench                             # speed of this computer
+```
+
+On Windows use the ClangCL toolset (`cmake -B build -T ClangCL`). The plain Microsoft compiler gets a version without vector instructions, about four times slower.
+
+## Unity
+
+1. Build the library: `cmake -B build -DEAES_SHARED=ON && cmake --build build --config Release`. For iOS leave out `EAES_SHARED` and build `libeaenginesim.a` with your iOS toolchain.
+2. Copy it to `Assets/Plugins`, and `unity/EAEngineSim.cs` to `Assets`.
+3. Put the script on an object with an AudioSource and choose a car. The top of the script shows the ten lines to write in `FixedUpdate` with wheel colliders.
+
+## Unreal
+
+Add the files in `core/` to your module (`eaenginesim.cpp` is the only one to compile), and call `eaes_render()` from `OnGenerateAudio` of a `USynthComponent`.
+
+## Browser
+
+```js
+import { createEngine, fromData, Car, carFrom, specOf } from './js/game.js';
+
+const e = await createEngine(audioContext, 'porsche-911-gt3-rs');   // or the text of an engine file, or await fromData({ ... })
+e.connect(audioContext.destination);
+e.mix({ boost: 1.3 });                       // a little more turbo
+e.start();
+
+const p = specOf('porsche-911-gt3-rs').params;
+const car = new Car(carFrom(p, { drive: 'rwd', place: 'rear' }, { powerAt: 8500, torque: 465, cla: 2.2 }));      // or the car you already have
+
+// every frame
+car.step(dt, e.output, { throttle, brake });
+e.update(car.input(throttle));
+```
+
+Copy `docs/js/` with it. Each engine runs in the audio thread, so a slow frame does not break the sound. `car.js` is a small car with tyres, drag, downforce, a gearbox, traction control and launch control; `car.up()` and `car.down()` move the lever, from neutral to the last gear, and work in automatic too (`car.automatic = false` for a manual one). `car.to(0)` is neutral, `car.to(3)` third. `box` (`dct`, `amt`, `seq`, `auto`, `manual`, `cvt`) and `shiftTime` decide how it changes and how it leaves: `car.launchRpm()` is the speed the launch control holds, `launchAt` sets it by hand. `car.timer` keeps 0-100, 0-200 and 400 m. `tools/check-drive.mjs` drives every car of the list with it. With your own car, call `e.update({ throttle, gear, gearRatio, wheelSpeed, ... })` and move the wheels with `stepWheels()`. `e.exhaust`, `e.intake`, `e.mechanical` and `e.boost` are separate outputs for `PannerNode`. Several engines add up: lower each one, or put a compressor at the end.
+
+## WAV loops
+
+The Sound tab makes a zip with eight speeds, throttle on and off, and a `loops.json` that lists them. For each frame find the two speeds around the current revs, play both with `playbackRate = rpm / loop.rpm`, and crossfade between them and between on and off.
+
+## What has been tested
+
+`tests/test.cpp` runs on Linux with GCC and Clang, also with the address, undefined-behaviour and thread sanitizers: all 264 cars at the three levels, the loop at different frame rates and delays, impossible inputs, engines from data, game and audio on different threads. `tools/check-drive.mjs` drives the cars with the gearbox of `car.js` and checks that the clutch never stays open. The browser module has been run in Chromium. A GitHub Action builds and checks the library on Linux, Mac and Windows at every push.
+
+The Unity script and the Unreal steps have not been run in those programs yet: please open an issue if something does not fit.
+
+## Licence
+
+MIT: free in commercial games too, keep the copyright notice. The names of the cars belong to their makers. In a game you publish, use your own names unless you have a licence for the real ones.

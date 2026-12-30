@@ -1,0 +1,147 @@
+# EAEngineSim
+
+**Extremely Accurate Engine Sim.** Build a combustion engine, start it, and hear it. In the browser, on a phone or a computer, with nothing to install.
+
+[Use it in a game](SDK.md)
+
+![A Lamborghini Huracán V10 in expert mode, with the pressure waves shown in the pipes](media/expert.png)
+
+The sound is not a recording. EAEngineSim simulates the gas in the cylinders and in every pipe 48,000 times a second, and what you hear is the pressure leaving the exhaust and the intake.
+
+It is also an engine for car games: the game says what the car is doing, EAEngineSim gives back the torque at the wheels and the sound.
+
+## Real cars
+
+264 of them. Supercars: Ferrari 812 Superfast, 12Cilindri, F40 and LaFerrari, Porsche 911 GT3 RS and Carrera GT, Lamborghini Miura, Aventador SVJ and Temerario, McLaren F1, Koenigsegg Jesko, Bugatti. Classics: Alfa Giulia GTA, Lancia Stratos, Jaguar E-Type, Mercedes 300 SL. The everyday cars of the big makers, diesels and hybrids included. And racing cars: Ferrari F2004, McLaren MP4/4, Porsche 917 and 962, Audi Sport Quattro S1.
+
+Bore, stroke, compression, rev limit, power and torque are the published figures. The numbers makers do not publish are found by a calibration program (`tools/fit-cars.mjs`) that runs each engine on the dyno until it gives the declared power and torque. On average it ends up within 0.6% of the power and 0.9% of the torque; the worst car is 4.4% off. Between those two points the curve is EAEngineSim's own.
+
+The figures of 28 cars were compared with public sources (the list is `CHECKED` in `docs/js/cars.js`). The others were written from memory: if you find a mistake, open an issue or change the line. Layouts are simplified in three cases: the Bugatti W16 is a V16, the Bentley W12 a V12, the narrow VR6 of the Golf R32 and Corrado an inline six.
+
+![The list of cars](media/cars.png)
+
+## Two ways to build
+
+**Simple.** Choose the cylinders, the size, the character, how it breathes, the exhaust, where the engine sits and the fuel. The designer works out the other eighty numbers, so the engine always runs. The dyno then says in plain words what is wrong and offers to fix it. If you have the data of a real engine, write its power, torque, bore and stroke: the simulation finds what the maker does not say.
+
+**Expert.** Every number is open: bore, stroke, valves, cam timing, runner and header lengths, turbo size, mixture, ignition map, limiter. You can make your own layout, up to 16 cylinders, with any firing order and uneven gaps. The crankshaft is worked out for you.
+
+In both modes you get a rev counter with shift lights and lamps, a dyno, a road, undo, a garage, and a link that holds the whole engine. There is no animated engine to look at: the processor of your phone works for the sound.
+
+## On the road
+
+![The Ferrari F2004 on a phone held sideways, after a launch control start](media/phone.png)
+
+Brake and gas are two equal pedals: the higher you press, the more you ask. Use them together, with two thumbs, from the keyboard or with a gamepad.
+
+- One lever for everything: N, then the gears. + goes up from neutral to first and on, − comes back; it reaches neutral only when the car is almost still.
+- Every car changes gear the way its kind of gearbox does. The times are typical of each kind, not measured car by car. A twin clutch takes 150 to 240 ms, a single-clutch robot 170 to 700, a racing sequential 60. An automatic with a torque converter slides from one gear to the next without letting go. By hand the foot lifts, the lever moves, the gas comes back: from a quarter of a second in a racing car to six tenths in a car of the Sixties.
+- The automatic mode watches your foot: a light one changes early, a heavy one near the red line, and under braking it goes down with a blip. − and + work in automatic too; after a few seconds it goes back to choosing by itself. A lower gear that would over-rev the engine waits until the car is slow enough.
+- Traction control lets the tyres slide just enough to pull at their best, instead of stopping the car.
+- Launch control: standing still, brake and gas together, then release the brake. Or one tap on Launch and one on Go. Each car leaves in its own way: the speed of the engine depends on torque, weight, grip and driven wheels, from under 2,000 rpm for a diesel to over 8,000 for a Formula 1 car. Twin clutches and robots hold it electronically, a manual is held by foot and wavers a little, an automatic pushes against its own brakes. The stopwatch gives 0-100, 0-200 and 400 metres.
+- Choose tarmac, wet, gravel, grass or snow, the wind, the altitude, and drive in a tunnel.
+
+| Keys | |
+| --- | --- |
+| W or ↑ | gas |
+| S or ↓ | brake |
+| E / Q | gear up / down |
+| N, 1 to 8 | neutral, or straight to a gear |
+| M | automatic or manual gearbox |
+| L | launch control |
+| Space | start and stop |
+
+## What is simulated
+
+- Clutch with its springs, five kinds of gearbox, wheels that can spin, drag, downforce, altitude: the revs come from all of these together.
+- Sound: loud waves run faster than quiet ones, so every bang leaves the pipe with a steep front: that is the rasp of an engine working hard. Every cylinder is a little different from the others, and the two tailpipes are not at the same distance from you. The timbre was compared with recordings of real cars, which are not part of the project; the background noise is far lower than theirs.
+- Diesels: besides the knocks of combustion you hear the rest of the metal, injectors, pump, valves and gears, dozens of small blows in every cycle, and the weight of the block underneath.
+- Rev limiter: gentle (closes the air and holds the revs), fast beat or hard bangs, at the rhythm you like. In the catalogue it changes from car to car.
+- Cylinders: single-zone thermodynamics, heat loss (Woschni), burn (Wiebe), knock (Livengood-Wu with the Douaud-Eyzat delay), auto-ignition for diesel, differences from one cycle to the next.
+- Pipes: one-dimensional compressible flow (Euler equations, MUSCL-Hancock with an HLL flux). Header and runner lengths really tune the engine, and really change the sound.
+- Turbochargers with shaft inertia, wastegate, blow-off valve and surge; roots and centrifugal superchargers. Each has its own voice, on its own channel. A turbo whistles while it gathers speed, breathes at full boost, and blows off or flutters when you lift; a roots blower whines with the revs. How loud they are is a choice, made to be heard next to their engine.
+- Control unit: idle control, knock retard, limiter, overrun fuel cut, pops from unburnt mixture in a hot exhaust.
+
+The curves are believable, not certified. A 1.6 litre petrol engine made with the default choices gives about 150 hp, 14 bar of mean effective pressure and 230 to 250 g/kWh. Use EAEngineSim to learn and to have fun, not to design a real engine.
+
+Not there yet: two-strokes, rotary engines, compound turbos.
+
+## For game developers
+
+EAEngineSim is also a library, in C, C++, Unity or the browser. Every frame the car tells the engine what it is doing and the engine answers. Wheelspin, downforce, wind and altitude change the revs, and so the sound, with nothing to record. What comes out is the engine and nothing else: tyres, wind and road noise belong to your game.
+
+```c
+eaes_engine* e = eaes_create(48000, EAES_MEDIUM);
+eaes_load_car(e, "ferrari-812-superfast");
+eaes_start(e);
+
+// every frame: what the car is doing...
+in.throttle = pedal; in.gear = gear; in.gear_ratio = ratio; in.wheel_speed = wheels;
+in.air_speed = speed;
+eaes_update(e, &in);
+// ...and what the engine does to the car
+eaes_get_output(e, &out);
+wheels = eaes_step_wheels(&out, wheels, tyres_torque, inertia, dt);
+
+// audio callback
+eaes_render(e, buffer, frames, 2);
+```
+
+The Road tab of the page is exactly this loop, with the numbers that go back and forth.
+
+![The 911 GT3 RS on the road: conditions on the left, the engine's answer on the right](media/road.png)
+
+The 264 cars are built in. For an engine of your own the data sheet is enough: `eaes_load_spec()` finds the rest.
+
+One file to compile, no dependencies, three quality levels, from 4 to 40 engines on one core of a 2.6 GHz server. If you prefer recordings, the Sound tab exports WAV loops. Everything is in [SDK.md](SDK.md).
+
+## Run it on your computer
+
+```
+cd docs
+python3 -m http.server
+```
+
+Then open http://localhost:8000. Opening `index.html` directly does not work, because browsers block modules from local files.
+
+## Change the simulation
+
+The core is in `core/eaenginesim.cpp` and has no dependencies. After a change, rebuild it (on a Mac: `brew install llvm lld`):
+
+```
+core/build.sh
+node core/bench.mjs
+```
+
+`bench.mjs` runs a dozen engines and prints their dyno sheets.
+
+`tests/` holds the checks of the library, and `tools/check-design.mjs` makes sure that the page and the library design the same engine.
+
+To add a car: one line in `docs/js/cars.js`, then `node tools/fit-cars.mjs <id>` and `node tools/make-cars.mjs`.
+
+| Folder | What is inside |
+| --- | --- |
+| `core/` | the simulation, in C++, and `eaenginesim.h` for games |
+| `examples/` | a program that renders a drive to a WAV file |
+| `unity/` | the script for Unity |
+| `tools/` | calibration of the cars |
+| `docs/` | the site, served as it is by GitHub Pages |
+| `docs/js/designer.js` | the rules that turn six choices into a complete engine |
+| `docs/js/cars.js` | the cars |
+| `docs/js/game.js` | the module for browser games |
+| `docs/js/params.js` | the expert parameters and the examples |
+| `docs/js/panel.js` | the instruments |
+| `docs/js/text.js` | every word the page shows |
+| `docs/js/car.js` | the car: tyres, gearbox, traction and launch control |
+
+To add a parameter: one line in `core/params.h`, one in `docs/js/designer.js` for its automatic value, one in `docs/js/params.js` to show it.
+
+## Credits
+
+The idea of an engine you can hear comes from [Engine Simulator](https://github.com/ange-yaghi/engine-sim) by Ange Yaghi (AngeTheGreat). EAEngineSim is a separate project written from scratch and shares no code with it.
+
+It uses the fonts Michroma and Titillium Web (SIL Open Font License).
+
+The names of cars and makers belong to their owners. They are used only to say which engine it is; EAEngineSim has no link with any maker.
+
+MIT licence, © 2026 Gabriele Vierti.

@@ -1,0 +1,157 @@
+// A small car to put around the engine: weight that moves, tyres that can slide, drag and downforce, a gearbox that thinks
+// a traction control and a launch control. The page uses it on the road; copy it to start your own browser game, or use the car you have.
+//
+//   const car = new Car({ mass: 1450, drive: 'rwd', ratios: [15.4, 10, 7.2, 5.5, 4.4, 3.5], redline: 9000 });
+//   // every frame
+//   car.step(dt, engine.output, { throttle, brake, wind, surface });
+//   engine.update(car.input(throttle));
+//
+// Launch control: standing still, brake and full gas together. The engine waits at the right speed, the brake goes, the car goes.
+import { stepWheels } from './loop.js';
+
+export const GRIP = { asphalt: 1.1, concrete: 1.05, wet: 0.72, gravel: 0.58, grass: 0.42, snow: 0.22 }, ROLL = { asphalt: 0.012, concrete: 0.013, wet: 0.014, gravel: 0.03, grass: 0.06, snow: 0.035 };
+const g = 9.81, RPM = 9.5493, clamp = (x, a, b) => Math.min(b, Math.max(a, x)), mix = (a, b, t) => a + (b - a) * t;
+
+export class Car {
+  constructor(o = {}) {
+    // cla: downforce area in m2; front: share of the weight on the front wheels; tall: height of the weight / wheelbase; grip: of the tyres, 1 = a good road tyre
+    Object.assign(this, { mass: 1400, cda: 0.62, cla: 0.4, wheelR: 0.32, wheelJ: 2.6, drive: 'rwd', front: 0.52, tall: 0.2, grip: 1, ratios: [14, 9, 6.6, 5.1, 4.1, 3.4], idle: 800, redline: 7000, powerAt: 0, torque: 0, diesel: false, automatic: true, traction: true, launch: true, launchAt: 0, forced: false, neutral: false, box: 'dct', shiftTime: 0.15 }, o);
+    this.speed = this.wheel = this.slip = this.push = 0; this.load = 1; this.gear = 0; this.wait = 0; this.distance = 0; this.air = {}; this.pull = 0; this.mood = 0; this.held = 0; this.high = 0; this.cap = 1; this.cut = 0; this.share = 0.6; this.hold = 0; this.most = 0; this.trust = 1;
+    this.flow = 0; this.foot = 0; this.wave = 0; this.start = 0; this.clutch = 0; this.limit = 0; this.bite = 1; this.timer = null; this.closed = 0; this.still = this.pressed = false; this.want = 0; this.asked = 0; this.hand = 0;      // start: 1 waiting on the launch control, 2 leaving; timer: seconds and metres since the last standing start
+  }
+  // The paddles, in automatic too: the gearbox does as told and goes back to choosing by itself a few seconds after the last touch.
+  // They always answer. A lower gear that would over-rev the engine waits until the car is slow enough. Neutral comes before first: down()
+  // reaches it only when the car is almost still, so that changing down never leaves you without an engine; to(0) takes it at any speed.
+  up() { if (this.neutral) this.#engage(); else this.#ask(1); }
+  down() { if (!this.neutral && (this.want || this.gear) <= 1 && this.speed < 2.5) this.to(0); else if (!this.neutral) this.#ask(-1); }
+  to(k) { if (!k) { this.neutral = true; this.gear = this.want = this.hand = 0; this.start = this.clutch = this.limit = 0; } else { if (this.neutral) this.#engage(); if (!this.cvt) this.#ask(k - (this.want || this.gear)); } }
+  #engage() { this.neutral = false; this.want = 0; this.wait = 0.25; this.gear = 1; if (!this.cvt) while (this.gear < this.ratios.length && this.speed / this.wheelR * this.ratios[this.gear - 1] * RPM > this.redline * 0.7) this.gear++; }
+  #ask(d) { if (this.cvt || !d) return; if (this.start) this.start = this.clutch = this.limit = 0; this.want = clamp((this.want || this.gear) + d, 1, this.ratios.length); this.asked = 1.6; this.hand = 6; }
+  // out: what the engine gives. Tyres are stiff, so the step is cut in small pieces.
+  step(dt, out, { throttle = 0, brake = 0, wind = 0, surface = 'asphalt', airTemperature = 20, airPressure = 1.013 } = {}) {
+    if (!(dt > 0)) return;
+    const W = this.mass * g, rho = airPressure * 1e5 / (287 * (airTemperature + 273.15)), v = this.speed + wind, q = 0.5 * rho * v * Math.abs(v), mu = GRIP[surface] * this.grip, n = Math.max(16, Math.ceil(dt * 2400)), h = dt / n, v0 = this.speed;
+    this.air = { airSpeed: v, surface, airTemperature, airPressure }; this.load = 1 + q * this.cla / W;                                    // downforce presses the tyres down...
+    const front = clamp(this.front - this.tall * this.pull / g, 0.1, 0.9); this.share = this.drive === 'awd' ? 1 : this.drive === 'fwd' ? front : 1 - front;      // pulling away, the weight moves to the back
+    const hold = mu * W * this.load * this.share, roll = ROLL[surface] * W * this.load, free = brake * mu * W * this.load * (1 - this.share), R = this.wheelR, bt = brake * mu * W * this.share * R * 0.92, safe = 0.7 + 0.1 * this.speed;
+    for (let i = 0; i < n; i++) {
+      this.slip = this.wheel * R - this.speed; this.push = hold * Math.sin(1.45 * Math.atan(1.6 * this.slip / (Math.abs(this.speed) * 0.08 + 0.6))); const w0 = this.wheel;
+      this.wheel = stepWheels(out, this.wheel, -this.push * R - bt * Math.sign(this.wheel) * (this.slip < -safe ? clamp(2 + this.slip / safe, 0.05, 1) : 1), this.wheelJ, h); if (brake > 0 && w0 > 0 && this.wheel < 0) this.wheel = 0;
+      const moving = this.speed > 0.05 ? 1 : 0; this.speed += (this.push - q * this.cda * moving - (roll + free) * moving) / this.mass * h; if (this.speed < 0) this.speed = 0;      // ...and drag eats the power
+    }
+    if (this.start === 1) this.speed = this.wheel = this.slip = this.push = 0;                                   // held by its own brakes
+    this.pull += ((this.speed - v0) / dt - this.pull) * Math.min(1, dt * 7); this.distance += this.speed * dt; this.wait = Math.max(0, this.wait - dt);
+    this.still = brake > 0.1 && this.speed < 0.6;                                                              // foot on the brake and not moving: the clutch is down, or the engine would stall against the brakes
+    this.hold = hold; this.mu = mu; if (this.neutral) this.gear = 0; else if (!this.gear) this.gear = 1; this.#grip(dt, out); if (this.neutral) this.cap = 1; else if (!this.#converter(dt, out, throttle, brake) && !this.#launch(dt, out, throttle, brake) && !this.#paddles(dt, throttle, brake) && out.running) this.#shift(dt, out, throttle, brake); this.#watch(dt, throttle);
+  }
+  // Traction control. It lets the tyres slide just enough to pull at their best. If they run away it skips some explosions,
+  // which is immediate. Meanwhile it works out how much torque the road can take and keeps the throttle there, so the car never
+  // stops pulling: as soon as there is more grip, there is more gas.
+  #grip(dt, out) {
+    const best = 0.55 + 0.09 * this.speed, over = (this.slip - best) / best, i = this.gear > 0 ? (this.cvt ? this.pulley || this.ratios[0] : this.ratios[this.gear - 1]) : 0; this.most = Math.max(this.most * (1 - dt * 0.01), out.torque || 0, this.torque * 0.8);
+    if (!this.traction || !i || this.start === 1) { this.cap = 1; this.cut = 0; return; }
+    this.trust = clamp(this.trust - clamp(over, -0.7, 1.5) * dt * (over > 0 ? 1.6 : 2.2), 0.6, 2.5);
+    const share = this.hold * this.wheelR / (0.92 * i * Math.max(this.most, 1)); this.cap = share > 1.25 ? 1 : clamp(Math.sqrt(share * clamp((out.rpm || 0) / this.redline, 0.12, 1)) * 1.25 * this.trust, 0.15, 1);
+    // while the clutch still slides, the spark does nothing to the wheels: that part belongs to the clutch
+    const want = out.clutchLock > 0.5 || !this.start ? clamp((over - 0.35) * 0.55, 0, 0.75) : 0; this.cut += (want - this.cut) * Math.min(1, dt * (want > this.cut ? 40 : 14));
+  }
+  // At what speed to leave. It is not the same for any two cars: a lot of torque on two wheels wants few revs, a peaky engine or four driven
+  // wheels want many. x is how much of the engine's torque the road can take in first gear.
+  launchRpm() {
+    if (this.launchAt) return this.launchAt; const x = clamp((this.hold || this.mass * g * 0.55) * this.wheelR / (0.92 * this.ratios[0] * Math.max(this.torque || this.most, 1)), 0.2, 1.4), red = this.redline;
+    const some = red * (this.diesel ? 0.3 + 0.18 * x : 0.24 + 0.42 * x), pull = (this.torqueAt || red * 0.6) * (this.forced ? 1.15 : 0.92); return clamp(mix(some, Math.max(some, pull), clamp((x - 0.4) / 0.35, 0, 1)) * (this.box === 'manual' ? 0.88 : 1), this.idle * 1.8, red * 0.8);
+  }
+  stallRpm() { return this.launchAt || this.redline * (this.diesel ? 0.44 : this.forced ? 0.38 : 0.42) * 0.8; }                      // the same for a torque converter held on the brakes
+  // The standing start. Waiting: clutch open and engine held at that speed, by the control unit if the car has one (two clutches, robots), by the
+  // driver's foot if it has a lever. Leaving: the clutch lets through what the road can take, until engine and wheels turn together.
+  #launch(dt, out, throttle, brake) {
+    const hand = this.box === 'manual', at = this.start ? this.at : 0;
+    if (!this.start) {
+      if (!this.launch || this.cvt || this.box === 'auto' || this.gear < 1 || !out.running || this.speed > 0.6 || brake < 0.5 || throttle < 0.75) return false;
+      this.start = 1; this.bite = hand ? 1.25 : 1; this.closed = 0; this.at = this.launchRpm(); this.foot = this.hands = 0.2; this.rpm = this.rush = 0; this.clutch = 1; return true;
+    }
+    this.gear = 1; this.wait = 0.4; this.mood = 1; this.limit = hand ? 0 : at;
+    if (this.start === 1) {
+      this.clutch = 1; if (throttle < 0.4) { this.start = 0; this.clutch = this.limit = 0; return false; }
+      if (hand) { this.wave += dt; const to = at * (1 + 0.035 * Math.sin(this.wave * 6.3) + 0.02 * Math.sin(this.wave * 15.1)), e = (to - out.rpm) / at; this.#foot(dt, out.rpm, at, e, 0.8); }
+      if (brake < 0.15) { this.start = 2; this.trust = 1; this.#zero(); } else return true;
+    }
+    // the clutch of the engine closes by itself: here only how hard
+    this.closed = out.clutchLock > 0.5 ? this.closed + dt : 0; if (throttle < 0.2 || brake > 0.3 || this.closed > 0.12 || this.speed > 25) { this.start = 0; this.clutch = this.limit = 0; return false; }
+    if (!this.traction) { this.clutch = 0; return true; }
+    const best = (0.55 + 0.09 * this.speed) * (hand ? 1.7 : 1), full = Math.max(this.most, 1) * 2 * this.ratios[0] * 0.92, was = 1.15 - 1.2 * this.clutch; if (was > 0.12 && out.clutchMax > 1) this.strong = mix(this.strong || full, out.clutchMax * 0.92 / was, Math.min(1, dt * 12));
+    this.bite = clamp(this.bite + clamp((best - this.slip) / best, -1.5, 0.8) * dt * 2.4, 0.35, 1.6);
+    this.clutch = clamp((1.15 - this.hold * this.wheelR * this.bite / (this.strong || full)) / 1.2, 0, 0.92);
+    // a small engine cannot give all that the road can take: if the revs fall, the clutch waits for them
+    const low = this.idle * 1.3, soon = out.rpm + Math.min(0, out.rpm - (this.rpm || out.rpm)) / dt * 0.05; this.rpm = out.rpm; this.clutch = Math.max(this.clutch, 0.92 * (1 - clamp((soon - low) / Math.max(at * 0.85 - low, 1), 0, 1))); return true;
+  }
+  // An automatic with a torque converter has no clutch to dose: oil carries the torque, more of it the faster the engine spins. So it creeps up to
+  // two thousand and something and stays there while the car catches up. With the brake held and full gas it pushes against its own brakes.
+  #converter(dt, out, throttle, brake) {
+    if (this.box !== 'auto' || this.gear !== 1 || !out.running) { if (this.flow) { this.flow = 0; this.clutch = this.start = 0; } return false; }
+    const turn = this.wheel * this.ratios[0] * RPM, near = turn / Math.max(out.rpm, 1); if (!this.flow) { if (turn > this.idle * 1.3) return false; this.flow = 1; this.closed = 0; }
+    this.closed = out.clutchLock > 0.5 ? this.closed + dt : 0; if (near > 0.93 && (this.closed > 0.1 || near > 0.98) && this.speed > 1) { this.flow = 0; this.clutch = this.start = 0; return false; }
+    const most = Math.max(this.torque || this.most, 1), stall = this.redline * (this.diesel ? 0.44 : this.forced ? 0.38 : 0.42), n = Math.max(out.rpm || 0, 0), n0 = this.idle * 1.25, i = this.ratios[0] * 0.92;
+    let carry = 0.92 * most * Math.max(0, n * n - n0 * n0) / (stall * stall - n0 * n0) * (near > 0.75 ? 1 + (near - 0.75) * 5 : 1);
+    if (this.launch && this.speed < 0.6 && brake > 0.5 && throttle > 0.75) { if (!this.start) { this.start = 1; this.at = this.stallRpm(); this.foot = 0.4; this.rpm = this.rush = 0; } } else if (this.start === 1) { if (brake < 0.15 && throttle > 0.5) { this.start = 2; this.trust = 1; this.#zero(); } else if (brake < 0.4 || throttle < 0.4) this.start = 0; }
+    if (this.start === 1) { carry = Math.min(carry, 0.5 * brake * this.mu * this.mass * g * this.share * this.wheelR / i); this.#foot(dt, n, this.at, (this.at - n) / this.at, 1); }
+    if (this.traction && this.start !== 1) carry = Math.min(carry, 1.12 * this.hold * this.wheelR / i);
+    const was = 1.15 - 1.2 * this.clutch; if (was > 0.1 && out.clutchMax > 1) this.strong = mix(this.strong || most * 2.2 * i, out.clutchMax * 0.92 / was, Math.min(1, dt * 12)); this.clutch = clamp((1.15 - carry * i / (this.strong || most * 2.2 * i)) / 1.2, 0, 1); this.mood = Math.max(this.mood, throttle); this.wait = Math.max(this.wait, 0.25); return true;
+  }
+  // a foot that holds a speed: it feels how far the engine is, and how fast it is getting there
+  #foot(dt, rpm, at, e, most) { const rate = (rpm - (this.rpm || rpm)) / dt / at; this.rpm = rpm; this.rush = mix(this.rush || 0, rate, 0.35); this.foot = clamp(this.foot + clamp(e, -0.3, 0.3) * dt * 1.6, 0, most); this.hands = clamp(this.foot + e * 1.6 - this.rush * 0.16, 0, 1); }
+  #zero() { this.timer = { on: true, t: 0, d: 0, t100: 0, t200: 0, d400: 0 }; }
+  // the stopwatch: it starts with the car, by launch control or not
+  #watch(dt, throttle) {
+    const rose = throttle > 0.3 && !this.pressed; this.pressed = throttle > (this.pressed ? 0.05 : 0.3); if (rose && this.speed < 2.5 && this.gear > 0 && !this.start) this.#zero();      // creeping counts as standing
+    const T = this.timer; if (this.speed < 0.15) { if (this.start !== 2 && throttle > 0.05 && this.gear > 0 && this.start !== 1) this.#zero(); else if (T && T.on && this.start !== 2 && T.t > 0.5) T.on = false; if (this.start !== 2) return; }
+    if (!T || !T.on) return; T.t += dt; T.d += this.speed * dt; if (!T.t100 && this.speed >= 100 / 3.6) T.t100 = T.t; if (!T.t200 && this.speed >= 200 / 3.6) T.t200 = T.t; if (!T.d400 && T.d >= 402.3) T.d400 = T.t; if (T.t > 90) T.on = false;
+  }
+  // true while the driver is choosing. By hand or not, the engine is never left to stall or to push at walking pace in a high gear.
+  #paddles(dt, throttle, brake) {
+    if (this.cvt) return false; const road = i => this.speed / this.wheelR * this.ratios[i - 1] * RPM, free = this.wait <= 0;
+    if (this.want === this.gear) this.want = 0; if (this.want) { if (brake < 0.1 || this.want > this.gear) this.asked -= dt; if (this.asked < 0) this.want = 0; }
+    if (this.want && free) { const next = this.gear + Math.sign(this.want - this.gear); if (next > this.gear || road(next) < this.redline * 1.01) { this.gear = next; this.asked = 1.6; this.wait = this.shiftTime + 0.06; } }
+    if (this.automatic && this.hand > 0) { if (brake < 0.1) this.hand -= dt; if (this.gear < this.ratios.length && throttle > 0.3 && road(this.gear) > this.redline * 0.985 && !this.want) { this.want = this.gear + 1; this.asked = 1.6; } }
+    const hands = !this.automatic || this.hand > 0; if (!hands) return false;
+    if (!this.want && free && this.gear > 1 && road(this.gear) < this.idle * 1.25) { this.gear--; this.wait = this.shiftTime + 0.15; }
+    if (this.speed < 0.5 && throttle < 0.02) { this.hand = 0; if (this.gear > 1 && !this.want) this.gear = 1; }
+    return true;
+  }
+  // The automatic gearbox. A gentle foot changes early, a heavy one near the red line, and everything in between in between.
+  #shift(dt, out, throttle, brake) {
+    const n = this.ratios.length, red = this.redline, at = i => this.wheel * this.ratios[i - 1] * RPM, road = i => this.speed / this.wheelR * this.ratios[i - 1] * RPM;
+    if (this.cvt) return;
+    if (this.speed < 0.5 && throttle < 0.02) { this.gear = 1; return; }
+    this.mood = Math.max(throttle, this.mood - dt * (brake > 0.1 ? 0.04 : 0.16));                                                         // it remembers how you were driving for a few seconds
+    this.held = throttle < 0.04 ? this.held + dt : 0; if (this.wait > 0) return;
+    // where to change up and down for this foot; on snow and gravel it changes early, like a winter programme
+    const slick = this.traction && this.mu < 0.62;
+    const foot = Math.pow(clamp((Math.max(throttle, this.mood * 0.75) - 0.12) / 0.76, 0, 1), 1.15) * (slick ? 0.45 : 1), best = Math.min(red * 0.975, this.powerAt ? Math.max(this.powerAt * 1.05, red * 0.88) : red);
+    const calm = Math.max(this.idle * 2.1, red * (this.diesel ? 0.42 : 0.36)), up = mix(calm, best, foot), down = Math.max(this.idle * 1.35, mix(red * (this.diesel ? 0.27 : 0.2), up * 0.52, foot));
+    const now = at(this.gear);
+    this.high = now > up ? this.high + dt : 0;
+    if (throttle > 0.04) {
+      // up: only while pulling, and only if the next gear does not fall into a hole
+      if (this.gear < n && now > up && out.clutchLock > 0.5 && (at(this.gear + 1) > down * 1.08 || this.high > 0.5) && (this.slip < 1.5 + 0.12 * this.speed || this.high > 0.35)) { this.gear++; this.wait = this.shiftTime + mix(0.55, 0.22, foot); this.high = 0; return; }
+      // foot down: straight to the lowest gear that still has room to rev
+      if (this.gear > 1 && road(this.gear) < down) { let k = this.gear - 1; if (throttle > 0.8 && !slick) while (k > 1 && road(k - 1) < best * 0.86) k--; if (road(k) < best * 0.93) { this.gear = k; this.wait = this.shiftTime + 0.3; } }
+      else if (throttle > 0.8 && !slick && this.gear > 1 && road(this.gear - 1) < best * 0.72) { let k = this.gear - 1; while (k > 1 && road(k - 1) < best * 0.8) k--; this.gear = k; this.wait = this.shiftTime + 0.35; }
+    } else if (this.gear > 1 && (brake > 0.1 ? road(this.gear - 1) < mix(red * 0.42, best * 0.86, clamp(this.mood * 0.7 + brake * 0.45 - 0.15, 0, 1)) : road(this.gear) < Math.max(this.idle * 1.5, red * 0.19))) { this.gear--; this.wait = this.shiftTime + (brake > 0.1 ? 0.16 : 0.4); }      // slowing down: one gear at a time, with a blip
+    else if (this.held > 2.5 && this.gear < n && brake < 0.05 && road(this.gear) > calm * 1.35) { this.gear++; this.wait = this.shiftTime + 0.85; }              // rolling with the foot off for a while: it relaxes
+  }
+  // what to tell the engine
+  input(throttle, extra = {}) {
+    let ratio = this.gear > 0 ? this.ratios[this.gear - 1] : this.gear < 0 ? this.ratios[0] : 0;
+    if (this.cvt && this.gear > 0) {                               // no steps: the engine chooses its speed, the pulleys follow
+      const want = mix(this.idle * 1.5, this.redline * 0.92, Math.pow(clamp(throttle, 0, 1), 0.8)) / RPM / Math.max(this.wheel, 1); this.pulley = clamp((this.pulley || this.ratios[0]) + (clamp(want, this.ratios[this.ratios.length - 1] * 0.75, this.ratios[0]) - (this.pulley || this.ratios[0])) * 0.045, 1.5, 40); ratio = this.pulley;
+    }
+    return { throttle: this.start === 1 && this.limit === 0 ? this.hands || 0 : Math.min(throttle, this.start === 1 || !this.traction ? 1 : this.start ? this.cap * (this.flow ? 1 : 0.8) : this.cap), assist: !this.start && !this.flow, torqueCut: this.cut, clutch: this.still && !this.start && !this.flow ? 1 : this.clutch, revLimit: this.limit, gear: this.gear, gearRatio: ratio, wheelSpeed: this.wheel, roadSpeed: this.speed, slipSpeed: this.slip, tyreLoad: this.load, ...this.air, ...extra };
+  }
+}
+export const ratiosOf = p => ['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7', 'g8'].slice(0, p.gears || 6).map(k => p[k] * p.finalG);
+// what a Car needs to know, from the numbers of an engine file and the simple choices of the page
+export const carFrom = (p, s = {}, more = {}) => ({
+  mass: p.mass + 75, cda: p.cda, wheelR: p.wheelR, ratios: ratiosOf(p), idle: p.idle, redline: p.redline, diesel: p.fuel === 2, drive: s.drive || (s.style < 0.3 && !s.place ? 'fwd' : 'rwd'), cvt: !!s.cvt,
+  front: s.front ? s.front : s.place === 'rear' ? 0.39 : s.place === 'mid' ? 0.42 : s.drive === 'fwd' || (!s.drive && s.style < 0.3) ? 0.62 : 0.53, grip: s.grip || 1, forced: p.forced > 0, box: s.cvt ? 'cvt' : s.box && (p.shiftKind === 1) === (s.box === 'auto') && (p.shiftKind === 2) === (s.box === 'manual') ? s.box : ['dct', 'auto', 'manual'][p.shiftKind] || 'dct', shiftTime: (p.shiftMs || 150) / 1000, ...more,
+});
