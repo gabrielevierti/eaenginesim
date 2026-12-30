@@ -100,13 +100,13 @@ Or build it by ear on the page: Sound tab, "Engine file".
 
 **3D sound.** `eaes_render_stems()` gives exhaust, intake, engine block and boost apart, in mono.
 
-**Turbo and supercharger.** They have a source of their own, `EAES_BOOST`: whistle, rush of air, blow-off and flutter of a turbo, whine of a supercharger. `eaes_set_mix(e, EAES_BOOST, 1.5f)` raises it, 0 takes it away. `eaes_set_param(e, "bov", x)` chooses the blow-off valve: 0 none (it flutters), 1 back into the intake, 2 to the open air.
+**Turbo and supercharger.** They have a source of their own, `EAES_BOOST`: breath, blow-off and flutter of a turbo, whine of a supercharger. At steady full gas a turbo stays well below the engine; you hear it while the pressure builds and when the foot comes off the pedal. A diesel has no throttle and no such valve, so there it is only a soft sigh. `eaes_set_mix(e, EAES_BOOST, 1.5f)` raises it, 0 takes it away. `eaes_set_param(e, "bov", x)` chooses the blow-off valve: 0 none (it flutters), 1 back into the intake, 2 to the open air.
 
 **Effects.** The output carries `flame` (jumps up when unburnt fuel goes off in the exhaust), `exhaust_temp_c`, `shake_nm` and `firing_hz` for rumble and camera, `fuel_g_s`, `limiter`, `knock`.
 
 **Rev limiter.** It beats by itself in the loop. `eaes_set_param(e, "limiter", 0..2)` chooses gentle, fast or hard, `"limHz"` the rhythm. If you use `eaes_set_rpm()`, let the revs go a little past `redline` to hear it.
 
-**Tone.** `"edge"` (0 to 2) sharpens or softens the voice, `"cyclic"` makes it more or less regular.
+**Tone.** `"edge"` (0 to 2) sharpens or softens the voice, `"cyclic"` makes it more or less regular from one bang to the next, `"spread"` makes the cylinders more or less alike: 0 is a perfect engine, 1 a real one, 2 a tired one.
 
 **Only the sound.** If your car already has an engine model, skip the loop: `eaes_set_throttle()` and `eaes_set_rpm()` every frame. `eaes_measure_torque()` gives the torque curve, so that the car drives the way it sounds.
 

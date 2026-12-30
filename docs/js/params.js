@@ -76,7 +76,7 @@ export const SECTIONS = [
     ['boostFrom', 'Where it starts to change', '× limiter', 0.2, 0.98, 0.01, 'As a fraction of the rev limit.'],
     ['turboJ', 'Turbo inertia', '10⁻⁵ kg m²', 0.05, 100, 0.05, 'Lower responds sooner.'],
     ['icEff', 'Intercooler', '×', 0, 0.95, 0.01, 'How much heat it removes from the charge. 0 = none.'],
-    ['turboVol', 'How loud it is', '×', 0, 3, 0.05, 'Whistle, rush of air and blow-off of a turbo, whine of a supercharger.'],
+    ['turboVol', 'How loud it is', '×', 0, 3, 0.05, 'Breath and blow-off of a turbo, whine of a supercharger.'],
     { key: 'bov', name: 'Blow-off valve', options: [[0, 'None'], [1, 'Recirculating'], [2, 'To air']], help: 'Without it the turbo flutters when you lift off: stu-tu-tu.' },
     ['scRatio', 'Belt ratio', '×', 0.8, 5, 0.05, 'Compressor turns per engine turn.'],
     ['scDisp', 'Blower displacement', 'L/rev', 0.01, 10, 0.01, 'Air moved per turn.'],
@@ -95,7 +95,7 @@ export const SECTIONS = [
     ['advVac', 'Vacuum advance', '°', 0, 25, 0.5, 'Added at light throttle.'],
     ['burnRate', 'Burn duration', '×', 0.6, 1.6, 0.01, 'Below 1: compact, turbulent chamber or twin plugs.'],
     ['edge', 'Edge', '×', 0, 2, 0.05, 'How steep the waves leaving the exhaust are. Higher: a clearer, sharper voice.'],
-    ['spread', 'Differences between cylinders', '×', 0, 3, 0.05, 'No two cylinders are the same: pipes, fuel and spark differ a little. It gives the voice its grain.'],
+    ['spread', 'Differences between cylinders', '×', 0, 3, 0.05, 'No two cylinders are the same: pipes, fuel and spark differ a little. It is the growl of an engine with few cylinders; at 0 it only hums.'],
     ['cyclic', 'Cyclic variation', '×', 0, 2, 0.05, 'Differences from one bang to the next. At 0 it sounds synthetic.'],
   ]),
   S('ecu', 'Control unit', [

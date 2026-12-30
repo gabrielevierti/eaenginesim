@@ -126,6 +126,11 @@ struct Bp { float b0, a1, a2, z1, z2;
     if (f > 0.42f * sr) { b0 = a1 = a2 = 0; return; }          // above what this rate can hold: silent (it would be unstable)
     float w = TAU * f / sr, al = f_sin(w) / (2 * q), a0 = 1 + al; b0 = al / a0; a1 = -2 * f_cos(w) / a0; a2 = (1 - al) / a0; }
   inline float run(float x) { float y = b0 * x + z1; z1 = -a1 * y + z2; z2 = -b0 * x - a2 * y; return y; } };
+// How the bang that is passing right now differs from the others: a little louder or softer, a little early or late.
+struct Grain { float g0, g1, d0, d1, t, g, d;
+  void next(float gain, float late) { g0 = g; d0 = d; g1 = gain; d1 = late; t = 0; }
+  inline void run(float step) { if (t < 1) { t += step; if (t > 1) t = 1; const float k = t * t * (3 - 2 * t); g = g0 + (g1 - g0) * k; d = d0 + (d1 - d0) * k; } }
+};
 // ---------------------------------------------------------------- helpers
 static inline float cylT(float e) { return (-CV0 + f_sqrt(CV0 * CV0 + 2 * CVB * e)) / CVB; }
 static inline float cylE(float T) { return T * (CV0 + 0.5f * CVB * T); }
@@ -155,6 +160,27 @@ static inline float wrap(float x) { while (x >= TAU) x -= TAU; return x; }
 // a two-pole filter whose pitch can move at every sample
 struct Svf { float a, b; inline float bp(float x, float w, float d) { b += w * a; a += w * (x - b - d * a); return a; } inline float lp(float x, float w, float d) { bp(x, w, d); return b; } };
 
+// How uneven the bangs of an ordinary engine are, and how its silencer lets them through. Set by comparing with recordings of a
+// real four: the notes between the firing notes stand 15 to 20 dB below them there, and only 40 to 50 in a perfect engine.
+#ifndef GR_A
+#define GR_A 0.34f      // loudness, always the same for each cylinder
+#define GR_B 0.13f      // loudness, new at every bang
+#define GR_C 0.24f      // milliseconds early or late, always the same for each cylinder
+#define GR_D 0.09f      // milliseconds, new at every bang
+#define GR_M 0.9f       // the part around 1.7 kHz
+#define GR_H 1700
+#define GR_N 1.6f       // hiss of the jet at the mouth
+#define GR_S 1.0f       // what a real silencer lets through and plain chambers would swallow
+#define GR_O 0.4f       // the same for a straight-through one, which swallows less to begin with
+#define GR_F 500        // ...softened above this many hertz
+#define GR_P 0.8f       // the bark in the middle
+#define GR_T 0.7f       // its rush of gas
+#define GR_E 1.0f       // engine noise
+#endif
+#ifndef TB_AIR
+#define TB_AIR 0.8f     // the breath of a turbo at work
+#endif
+static const float ODD[16] = {0.35f, -0.9f, 0.75f, -0.3f, -0.65f, 0.95f, -0.1f, 0.6f, -0.8f, 0.2f, 0.85f, -0.5f, -0.2f, 0.7f, -1.0f, 0.45f};
 struct Engine {
 float P[P_COUNT];
 float T_[T_COUNT];
@@ -193,7 +219,7 @@ float outEx[2][MAXN], outIn[MAXN], outMe[MAXN], outBo[MAXN];
 float drvW, drvA, clutchCap, clutchT, clutchPhi, lockF, shake;     // gearbox side: speed, its rate of change, torque through the clutch, twist of its springs, how much it holds
 float meP[2], meN;
 // turbo and supercharger: phase, breath, tones, rush of air, surge
-float boSoft[2], boSk, boPh[2], boN[2][2], boG[2][6], boAir[2], boF[2], boSlow[2], boM[2], boJ[2], boBk[2], boBase, boEven, boNow, boW0[2], boTop, boPush, lvSq, lvHold, boFlow, boK, boNk, bovN, bovLp; Svf boW[2], boX[2], bovA;
+float boSoft[2], boSk, boPh[2], boN[2][2], boG[2][6], boAir[2], boF[2], boSlow[2], boM[2], boJ[2], boBk[2], boBase, boEven, boNow, boW0[2], boTop, boPush, lvSq, lvHold, boFlow, boK, boNk, bovN; Svf boW[2], boX[2], boY[2], boZ[2], bovA, bovB, bovC, bovT; float boF1[2], boF2[2], boF3[2], bovHit, bovRp, bovLp;
 float lastTorque;
 float fuelLHV, fuelAFR, fuelHv, fuelRON, fuelBurn;
 float vibr;
@@ -209,9 +235,10 @@ float snap[SNB][SNC]; int snapBin, snapCells, blind;      // blind 1: nobody is 
 Bp bpm[6];
 // diesel: the modes of the metal, the contacts of one cycle, what is still ringing
 enum { DM = 10, DC = 80 };
-Bp dMode[DM]; float dAt[DC], dHow[DC], dWhere[DC], dBus[2], dHit[2], dRing, dTick, dSpan; int dN, dK;
+Bp dMode[DM]; float dAt[DC], dHow[DC], dWhere[DC], dBus[2], dHit[2], dRing, dTick, dSpan, dGap, dJit, dPush; int dN, dK;
 float tick, clat, blockLp, blockHp, prevSeat[MAXCYL * 2], exNz[2], exN2[2], inLp, inNz, bovJet, bovPk, dpSum;
 float exFar[128]; unsigned farAt, farN; float farG;
+Grain grain[3]; float rough, grStep, grOut[MAXCYL], grLate[MAXCYL]; Bp grMid[2]; Svf shellNz[2]; float grMidK, grNz, shellK, shellF, shellT, shellP, shellE[2], shellL[2], shellQ[2], shellA[2], shellB[2];                         // one per exhaust line, one for the intake
 float exLine[2][64], exQ[2], exU[2], steepA, steepD, steepK, soundK, loudest; Shelf edge[3], fill[2]; int coarse;      // steep fronts and clarity
 unsigned exAt;
 
@@ -467,8 +494,7 @@ void build(float sampleRate, int keep) {
     if (itb) pipe[r].e[0].throttled = 1; else pipe[r].e[0].cda *= 0.95f;
     pipe[r].e[1].kind = BC_CYLIN; pipe[r].e[1].idx = i; c.inPipe = r;
     float un = ncyl > 1 ? ((i * 5 + 2) % ncyl) / (float)(ncyl - 1) - 0.5f : 0;   // uneven headers
-    static const float odd[16] = {0.35f, -0.9f, 0.75f, -0.3f, -0.65f, 0.95f, -0.1f, 0.6f, -0.8f, 0.2f, 0.85f, -0.5f, -0.2f, 0.7f, -1.0f, 0.45f};
-    c.odd = odd[i & 15] * PV(spread);                // castings, injectors, bends: every cylinder has its own small habits
+    c.odd = ODD[i & 15] * PV(spread);                // castings, injectors, bends: every cylinder has its own small habits
     int e = addPipe(1, i, PV(priLen) * (1 + 2 * un * PV(priUneven) + 0.05f * c.odd), PV(priDia), PV(priDia) * PV(priTaper), ge, 900, 720, cellE);
     pipe[e].e[0].kind = BC_CYLEX; pipe[e].e[0].idx = i; c.exPipe = e;
     if (mode == 0) openEnd(e, 1);
@@ -490,21 +516,30 @@ void build(float sampleRate, int keep) {
   idleArea = PI * 0.25f * PV(runDia) * PV(runDia) * PV(runTaper) * PV(runTaper) * 1e-6f * ncyl * 0.93f;
 
   // state that starts from zero
-  for (int k = 0; k < 2; k++) { turboW[k] = 0; compM[k] = 0; wgPos[k] = wgInt[k] = wgSee[k] = wgSlow[k] = 0; fuelPoolF[k] = fuelPoolA[k] = popE[k] = popT[k] = 0; exNz[k] = exN2[k] = 0; boSoft[k] = 0; boPh[k] = k; boW0[k] = turboW[k]; boN[k][0] = boN[k][1] = boAir[k] = boF[k] = boSlow[k] = boM[k] = boJ[k] = boBk[k] = 0; boW[k] = boX[k] = Svf(); for (int i = 0; i < 6; i++) boG[k][i] = 0; }
+  for (int k = 0; k < 2; k++) { turboW[k] = 0; compM[k] = 0; wgPos[k] = wgInt[k] = wgSee[k] = wgSlow[k] = 0; fuelPoolF[k] = fuelPoolA[k] = popE[k] = popT[k] = 0; exNz[k] = exN2[k] = 0; boSoft[k] = 0; boPh[k] = k; boW0[k] = turboW[k]; boN[k][0] = boN[k][1] = boAir[k] = boF[k] = boSlow[k] = boM[k] = boJ[k] = boBk[k] = 0; boW[k] = boX[k] = boY[k] = boZ[k] = Svf(); boF1[k] = boF2[k] = boF3[k] = 0; for (int i = 0; i < 6; i++) boG[k][i] = 0; }
   static const float fq[6] = {420, 760, 1250, 2050, 3300, 5200};
   for (int i = 0; i < 6; i++) { bpm[i].set(fq[i] * f_clamp(1.15f - 0.02f * ncyl * PV(bore) / 86, 0.75f, 1.2f), 1.1f, sr); bpm[i].z1 = bpm[i].z2 = 0; }
   dieselBuild();
   if (!keep) drvW = drvA = clutchCap = clutchT = clutchPhi = lockF = shake = 0; meP[0] = meP[1] = meN = 0;
-  tick = clat = blockLp = blockHp = inLp = inNz = bovJet = bovPk = bovN = bovLp = dpSum = 0; bovA = Svf(); exAt = farAt = 0; for (int i = 0; i < 128; i++) exFar[i] = 0; farN = (unsigned)f_clamp(PV(pipeGap) * 0.2f / 343 * sr + 0.5f, 0, 120); farG = 1 - 0.45f * f_clamp(PV(pipeGap) / 0.4f, 0, 1);
+  tick = clat = blockLp = blockHp = inLp = inNz = bovJet = bovPk = bovN = dpSum = 0; bovA = bovB = bovC = bovT = Svf(); bovHit = bovRp = bovLp = 0; exAt = farAt = 0; for (int i = 0; i < 128; i++) exFar[i] = 0; farN = (unsigned)f_clamp(PV(pipeGap) * 0.2f / 343 * sr + 0.5f, 0, 120); farG = 1 - 0.45f * f_clamp(PV(pipeGap) / 0.4f, 0, 1);
   for (int k = 0; k < 2; k++) { for (int i = 0; i < 64; i++) exLine[k][i] = 0; exQ[k] = exU[k] = 0; }
   {
     float A = PI * 0.25f * PV(tailDia) * PV(tailDia) * 1e-6f; steepA = 1 / A; steepK = PV(edge) * 0.8e-6f * sr; steepD = 24 * sr / 48000;
     // how loud this engine is at its loudest, a first guess: the output stage learns the rest while it runs
-    loudest = f_exp2((17.57f + 0.75f * 6.0206f * f_log2(f_max(Vd * ncyl * PV(redline) * 0.1f, 0.01f)) -10.08f * (PV(mufType) > 0.5f) -5.12f * (PV(forced) > 0.5f && PV(forced) < 1.5f) +4.13f * (PV(forced) > 1.5f) +0.38f * (PV(itb) > 0.5f) +10.5f * (PV(fuel) > 1.5f && PV(fuel) < 2.5f)) * 0.16610f);
+    loudest = f_exp2((17.57f + 0.75f * 6.0206f * f_log2(f_max(Vd * ncyl * PV(redline) * 0.1f, 0.01f)) -10.08f * (PV(mufType) > 0.5f) -5.12f * (PV(forced) > 0.5f && PV(forced) < 1.5f) +4.13f * (PV(forced) > 1.5f) +0.38f * (PV(itb) > 0.5f) +10.5f * (PV(fuel) > 1.5f && PV(fuel) < 2.5f) + (nLine == 1 && ncyl <= 5 && PV(exMode) > 0.5f ? (PV(fuel) > 1.5f && PV(fuel) < 2.5f ? 2.0f : PV(mufType) > 0.5f ? (PV(forced) > 0.5f ? 12.5f : 4.0f) : PV(forced) > 0.5f ? 5.0f : 9.0f) : 0.0f)) * 0.16610f);
     boBase = loudest * (nLine == 2 && PV(forced) < 1.5f ? 0.27f : 0.36f); if (!keep) { lvSq = boBase * boBase * 0.02f; lvHold = boBase * 0.15f; } boNow = boBase * 0.3f; boPush = 0;
     boEven = PV(forced) > 1.5f ? 1 : f_clamp(f_pow(0.21f / (f_pow(1 + f_max(PV(boost), 0.1f), 0.2857f) - 1), 0.6f), 0.75f, 1.6f) * (PV(fuel) > 1.5f && PV(fuel) < 2.5f ? 1.45f : 1.0f);      // little boost turns the wheel slowly, yet it is still what one expects to hear
-    boTop = PV(redline) / 60 * PV(scRatio); boFlow = f_max(Vd * ncyl * PV(redline) / 120 * 1.15f * (1 + PV(boost)) / nLine, 0.004f); boSk = f_min(TAU * 6500 * dt, 0.9f); boK = f_min(TAU * (PV(forced) > 1.5f ? 30 : 75) * dt, 1.0f); boNk = 1 / f_sqrt(boK / 6 * nzS * nzS);
+    boTop = PV(redline) / 60 * PV(scRatio); boFlow = f_max(Vd * ncyl * PV(redline) / 120 * 1.15f * (1 + PV(boost)) / nLine, 0.004f); boSk = f_min(TAU * (PV(forced) < 1.5f ? 3800 : 6500) * dt, 0.9f); boK = f_min(TAU * (PV(forced) > 1.5f ? 30 : 75) * dt, 1.0f); boNk = 1 / f_sqrt(boK / 6 * nzS * nzS);
     soundK = A * sr * 1.2f / (4 * PI) * (PV(fuel) > 1.5f && PV(fuel) < 2.5f ? 0.6f : 1.0f);      // a diesel breathes out through a filter with walls like paper
+    rough = nLine == 2 ? (ncyl <= 4 ? 1.0f : 0.0f) : ncyl <= 5 ? 1.0f : ncyl <= 6 ? 0.65f : ncyl <= 8 ? 0.4f : 0.0f; grStep = 1 / (0.62f * f_min(720.0f * nLine / ncyl, 240.0f));
+    // cylinders at the ends of a row have the longest way out, the ones in the middle the shortest; on top of that, every casting is a little different
+    for (int i = 0; i < ncyl; i++) { const int n = ncyl > 2 * nLine ? ncyl / nLine : 2, j = nLine == 2 ? i % n : i; const float u = 2.0f * j / (n - 1) - 1, far = u * u - (n + 1) / (3.0f * (n - 1)); grOut[i] = PV(spread) * (0.95f * far + 0.5f * ODD[i]); grLate[i] = PV(spread) * (0.8f * far + 0.6f * ODD[(i * 5 + 3) & 15]); }
+    shellK = PV(mufVol) > 0.2f && PV(exMode) > 0.5f ? 2.3f * sr * 1.2f / (4 * PI) * rough * GR_S * (PV(mufType) > 0.5f ? 0.5f : GR_O) * (ncyl > 5 ? 0.6f : 1.0f) : 0;
+    const int oil = PV(fuel) > 1.5f && PV(fuel) < 2.5f; shellF = 1 - f_exp(-TAU * (oil ? 0.55f : 1.0f) * GR_F * dt); shellT = oil ? 0.35f * GR_T : GR_T; shellP = oil ? 0 : GR_P;      // the filter of a diesel lets only the lowest part through
+    shellQ[0] = shellQ[1] = shellA[0] = shellA[1] = shellB[0] = shellB[1] = 0;
+    shellE[0] = shellE[1] = shellL[0] = shellL[1] = 0; shellNz[0] = shellNz[1] = Svf();
+    grMidK = rough * GR_M; grNz = 1 + rough * GR_N; for (int k = 0; k < 2; k++) { grMid[k].set(GR_H, 0.6f, sr); grMid[k].z1 = grMid[k].z2 = 0; }
+    for (int k = 0; k < 3; k++) { grain[k] = Grain(); grain[k].g = grain[k].g0 = grain[k].g1 = 1; grain[k].t = 1; }
     const float e = f_min(PV(edge), 2.0f); const int dull = (PV(mufType) > 0.5f) + (PV(forced) > 0.5f && PV(forced) < 1.5f);      // chambers and turbines take the bite away
     for (int k = 0; k < 2; k++) edge[k].set(dull ? 2300.0f : 4200.0f, (9.0f + 5 * dull) * e, sr); edge[2].set(3200, 8 * e, sr);
     coarse = PV(cellMm) > 40; if (coarse) { steepK *= 1.8f; const float c = PV(cellMm) > 78 ? 1.35f : 1; for (int k = 0; k < 2; k++) fill[k].set(1700 / c, 11 * c, sr); }      // longer cells swallow the high notes: give them back
@@ -548,7 +583,7 @@ void planBurn(Cyl& c) {                       // called about 70 degrees before 
   }
   // idle: small spark corrections keep the speed steady
   if (thrCmd < 0.03f && !diesel) { float e = (PV(idle) - 0.5f * (rpmF + omega * 9.5493f)) / PV(idle); adv += (e > 0 ? f_min(e * 130, 13.0f) : f_max(e * 110, -24.0f)) - 12; }
-  c.clack = diesel ? (1 + 0.30f * c.odd) * f_clamp(1 + 0.2f * rng.gauss(), 0.4f, 1.8f) : 1;      // no two knocks of a diesel are the same: the metal between cylinder and ear differs, and so does the delay
+  c.clack = diesel ? (1 + f_clamp(0.38f * grOut[&c - cyl], -0.4f, 0.5f)) * f_clamp(1 + 0.2f * rng.gauss(), 0.4f, 1.8f) : 1 + rough * (0.3f * grOut[&c - cyl] + 0.12f * PV(cyclic) * rng.gauss());      // no two knocks of a diesel are the same: the metal between cylinder and ear differs, and so does the delay
   c.burnAdj = 1 + 0.03f * c.odd + PV(cyclic) * (0.007f + 0.3f * xr * xr) * rng.gauss();
   c.sp = -f_clamp(adv + 1.2f * c.odd - limRet, -28, 65);
   c.spark = 1;
@@ -764,19 +799,19 @@ void boostStep(int l, float rampJ) {
 // times in every cycle, always in the same order and never twice alike; the knocks of combustion stand only a little above them,
 // and the block answers with all its weight. In recordings the quietest moment is still half as loud as the average.
 void dieselBuild() {
-  static const float f[DM] = {92, 165, 290, 520, 780, 1150, 1600, 2250, 3200, 4600}, q[DM] = {1.0f, 1.0f, 1.1f, 2.4f, 3.0f, 3.6f, 4.2f, 4.6f, 4.8f, 4.8f};
+  static const float f[DM] = {92, 165, 290, 520, 780, 1150, 1600, 2250, 3200, 4600}, q[DM] = {2.4f, 2.2f, 1.9f, 2.4f, 3.0f, 3.6f, 4.2f, 4.6f, 4.8f, 4.8f};
   const float size = f_clamp(1.12f - 0.012f * ncyl * PV(bore) / 82, 0.8f, 1.15f);
   for (int i = 0; i < DM; i++) { dMode[i].set(f[i] * size, q[i], sr); dMode[i].z1 = dMode[i].z2 = 0; }
   Rng r; r.s = 977u + (unsigned)(ncyl * 131) + (unsigned)(PV(bore) * 7) + (unsigned)(PV(stroke) * 11);      // the same engine always has the same rattle
-  dN = (int)f_min(12.0f * ncyl, (float)DC); const float gap = 720.0f / dN;
+  dN = (int)f_min(12.0f * ncyl, (float)DC); const float gap = 720.0f / dN; dGap = 0.6f * gap; dJit = dPush = 0;
   for (int i = 0; i < dN; i++) { dAt[i] = (i + 0.15f + 0.7f * r.uni()) * gap; const float u = r.uni(); dHow[i] = 0.25f + 0.75f * u * u; dWhere[i] = r.uni(); }
   dK = 0; dBus[0] = dBus[1] = dHit[0] = dHit[1] = dRing = dTick = dSpan = 0;
 }
 float dieselVoice(float th, float push) {
   const float rr = omega * 9.5493f / 1000;
   if (th < dSpan - 360) dK = 0; dSpan = th;
-  while (dK < dN && th >= dAt[dK]) {
-    const float g = dHow[dK] * (0.55f + 0.9f * rng.uni()) * (0.35f + 0.55f * rr), w = dWhere[dK]; dBus[0] += g * w; dBus[1] += g * (1 - w); if (w > 0.6f) dTick += g * 0.5f; dK++;
+  while (dK < dN && th >= dAt[dK] + dJit) {
+    const float g = dHow[dK] * (0.55f + 0.9f * rng.uni()) * (0.42f + 0.46f * rr), w = dWhere[dK]; dJit = (rng.uni() - 0.5f) * dGap; dBus[0] += g * w; dBus[1] += g * (1 - w); if (w > 0.6f) dTick += g * 0.5f; dK++;
   }
   // combustion: a blow of half a thousandth of a second, on one side of the block or the other
   const float hit = clat; clat = 0; if (hit != 0) { const float w = 0.25f + 0.5f * rng.uni(); dHit[0] += hit * w; dHit[1] += hit * (1 - w); }
@@ -784,8 +819,9 @@ float dieselVoice(float th, float push) {
   const float x0 = dBus[0] + 2.1f * dHit[0] + noise() * nzS * dRing * 0.30f, x1 = dBus[1] + 2.1f * dHit[1] + noise() * nzS * dRing * 0.30f, x2 = x0 + dTick * noise();
   dBus[0] -= dBus[0] * f_min(dt * 7000, 0.9f); dBus[1] -= dBus[1] * f_min(dt * 7000, 0.9f); dHit[0] -= dHit[0] * f_min(dt * 3200, 0.9f); dHit[1] -= dHit[1] * f_min(dt * 3200, 0.9f); dTick -= dTick * f_min(dt * 5000, 0.9f);
   // the block: slow modes moved by the pressure itself, quick ones by the blows
-  float y = (dMode[0].run(push) * 1.0f + dMode[1].run(push) * 1.8f + dMode[2].run(push) * 0.7f) * 3.2f * (1 + 1.7f * f_clamp(1.7f - rr, 0, 1));      // at idle the engine shakes on its mounts
-  static const float g[DM] = {0, 0, 0, 1.15f, 1.1f, 1.1f, 1.0f, 0.75f, 0.5f, 0.32f}; for (int i = 3; i < DM; i++) y += dMode[i].run(i > 7 ? x2 : i & 1 ? x0 : x1) * g[i] * 9;
+  dPush += (push - dPush) * f_min(dt * TAU * 700, 1.0f); push = dPush;
+  float y = (dMode[0].run(push) * 1.0f + dMode[1].run(push) * 1.8f + dMode[2].run(push) * 1.9f) * 3.2f * (1 + 1.7f * f_clamp(1.7f - rr, 0, 1));      // at idle the engine shakes on its mounts
+  static const float g[DM] = {0, 0, 0, 1.7f, 1.45f, 1.1f, 0.85f, 0.42f, 0.24f, 0.15f}; const float idle = 1 + 0.25f * f_clamp(1.6f - rr, 0, 0.8f); for (int i = 3; i < DM; i++) y += dMode[i].run((i > 7 ? x2 : i & 1 ? x0 : x1) + (i < 5 ? push * 0.22f : 0.0f)) * g[i] * (i > 5 ? 9 * idle : 9);
   return y;
 }
 
@@ -805,14 +841,15 @@ void boostTune(int forced) {
       const float a = boRef * run * f_sqrt(run) * (0.12f + 0.88f * push) * 0.92f; for (int i = 0; i < 6; i++) boG[l][i] = a * k[i] * outlet(hz * 4 * (i + 1) + 300);
       boAir[l] = boRef * run * run * 0.20f * (0.25f + 0.75f * push); boF[l] = f_min((1500 + 2200 * run) * TAU / sr, 0.8f);
     } else {
-      // The wheel turns up to two hundred thousand times a minute. Its own turn and the first harmonics are the note, the six
-      // blades are the thin whistle that climbs out of hearing while the pressure builds.
-      const float gear = forced == 3 ? 1.07f : 1, tip = forced == 3 ? hz / (boTop * 7.5f) : w * PV(compDia) * 0.5e-3f * (nLine == 2 ? 0.76f : 1.0f) / 430, t2 = f_min(tip * tip, 1.5f) * boEven, a = boRef * t2 * f_pow(f_max(tip, 0.01f), 0.3f) * (forced == 3 ? 1.0f : 0.76f);
+      // A turbo is heard as air, not as a note: a breath that swells while the pressure builds, coloured by the pipes it runs through.
+      // The turning of the wheel is only a thin veil on top of it, plainer on one big old turbo than on the small ones of today.
+      const float D = PV(compDia) * (nLine == 2 && forced == 1 ? 0.76f : 1.0f), gear = forced == 3 ? 1.07f : 1, tip = forced == 3 ? hz / (boTop * 7.5f) : w * D * 0.5e-3f / 430, t2 = f_min(tip * tip, 1.5f) * boEven, a = boRef * t2 * f_pow(f_max(tip, 0.01f), 0.3f) * (forced == 3 ? 1.0f : 0.02f + 0.15f * f_step(55, 92, D));
       boPush = f_step(5e3f, 2.5e4f, res[rChg].p - res[rBox].p) * (1 - f_step(0.15f, 0.4f, thrEff));      // a wheel can only choke against pressure, behind a shut throttle
       const float flow = f_clamp(f_abs(boSlow[l]) / boFlow, 0, 1.2f), some = (0.22f + 0.78f * f_min(flow * 1.25f, 1.0f)) * (forced == 3 ? 0.35f + 0.65f * f_min(thrEff * 1.5f, 1.0f) : 1.0f);
-      // It sings while it gathers speed and works close to its limit; at a steady speed what is left is mostly the rush of air.
-      const float rate = forced == 1 ? (w - boW0[l]) * 7 / (w + 150) : 0; boW0[l] += (w - boW0[l]) * f_min(16 * dt * 7, 1.0f); const float eager = 0.62f + 0.75f * f_clamp(rate, 0, 1); boAir[l] = boRef * t2 * (0.08f + flow) * 0.50f * (0.4f + 0.6f * eager);
-      static const float k[4] = {0.42f, 0.80f, 0.12f, 0.95f}, h[4] = {1, 2, 3, 6}; for (int i = 0; i < 4; i++) boG[l][i] = a * some * eager * k[i] * outlet(hz * h[i] * gear); boF[l] = f_min((1500 + 3300 * f_min(tip, 1.3f)) * TAU / sr, 0.8f);
+      const float rate = forced == 1 ? (w - boW0[l]) * 7 / (w + 150) : 0; boW0[l] += (w - boW0[l]) * f_min(16 * dt * 7, 1.0f); const float eager = 0.62f + 0.75f * f_clamp(rate, 0, 1);
+      boAir[l] = boRef * t2 * (0.08f + flow) * (forced == 3 ? 0.50f * (0.4f + 0.6f * eager) : TB_AIR * (diesel ? 0.45f : 1.0f) * (0.1f + 0.75f * eager * eager)); boF[l] = f_min((1500 + 3300 * f_min(tip, 1.3f)) * TAU / sr, 0.8f);
+      const float up = f_min(tip, 1.3f); boF1[l] = f_min((520 + 480 * up) * TAU * dt, 0.5f); boF2[l] = f_min((1500 + 900 * up) * TAU * dt, 0.6f); boF3[l] = f_min((3300 + 1200 * up) * TAU * dt, 0.8f);
+      static const float k[4] = {0.42f, 0.80f, 0.12f, 0.95f}, h[4] = {1, 2, 3, 6}; for (int i = 0; i < 4; i++) boG[l][i] = a * some * eager * k[i] * outlet(hz * h[i] * gear);
     }
   }
 }
@@ -825,24 +862,31 @@ float boostVoice(int forced) {
     boN[l][0] += (noise() * nzS - boN[l][0]) * boK; boN[l][1] += (noise() * nzS - boN[l][1]) * boK;
     const float s1 = f_sinq(boPh[l]), c1 = f_sinq(wrap(boPh[l] + PI * 0.5f)), n0 = boN[l][0] * boNk, n1 = boN[l][1] * boNk, *g = boG[l], nz = noise() * nzS;
     boSlow[l] += (compM[l] - boSlow[l]) * f_min(dt * 9, 1.0f);
-    const float rush = boW[l].bp(nz, boF[l], 1.25f) * 0.9f + (nz - boW[l].b) * 0.10f; boSoft[l] += (rush - boSoft[l]) * boSk; const float air = boSoft[l], beat = forced == 2 ? 1.0f : 0.55f + 0.45f * f_clamp(compM[l] / (f_abs(boSlow[l]) + 1e-4f), 0, 2);      // the engine drinks in gulps, and the air sings with them
+    const float rush = forced == 1 ? boW[l].bp(nz, boF1[l], 0.8f) * 0.8f + boY[l].bp(nz, boF2[l], 0.7f) * 0.75f + boZ[l].bp(nz, boF3[l], 0.9f) * 0.30f : boW[l].bp(nz, boF[l], 1.25f) * 0.9f + (nz - boW[l].b) * 0.10f; boSoft[l] += (rush - boSoft[l]) * boSk; const float air = boSoft[l], beat = forced == 2 ? 1.0f : 0.55f + 0.45f * f_clamp(compM[l] / (f_abs(boSlow[l]) + 1e-4f), 0, 2);      // the engine drinks in gulps, and the air sings with them
     if (forced == 2) {
       const float e = 0.86f + 0.30f * n0, q = 0.16f * n1; float s = s1, c = c1, t = 0; for (int i = 0; i < 6; i++) { t += g[i] * (e * s + q * c); const float z = s * c1 + c * s1; c = c * c1 - s * s1; s = z; } out += t + air * boAir[l];
     } else {
-      const float e = 0.40f + 0.72f * n0, q = 0.72f * n1, s2 = 2 * s1 * c1, c2 = 1 - 2 * s1 * s1, s3 = s2 * c1 + c2 * s1, c3 = c2 * c1 - s2 * s1, s6 = 2 * s3 * c3, c6 = 1 - 2 * s3 * s3;
+      const float e = forced == 1 ? 0.95f * n0 : 0.40f + 0.72f * n0, q = (forced == 1 ? 0.95f : 0.72f) * n1, s2 = 2 * s1 * c1, c2 = 1 - 2 * s1 * s1, s3 = s2 * c1 + c2 * s1, c3 = c2 * c1 - s2 * s1, s6 = 2 * s3 * c3, c6 = 1 - 2 * s3 * s3;
       out += (g[0] * (e * s1 + q * c1) + g[1] * (e * s2 + q * c2) + g[2] * (e * s3 - q * c3) + g[3] * (e * s6 + q * c6) + air * boAir[l]) * beat;
       // no way out for the pressure when the throttle shuts: the air comes back through the wheel, again and again. Stu-tu-tu.
       const float m = compM[l] / boFlow, jump = m - boM[l]; boM[l] = m; boJ[l] += jump; boJ[l] -= boJ[l] * f_min(dt * 900, 1.0f);
       const float back = f_max(-m, 0.0f) * boPush, kick = boPush * f_min(boJ[l] < 0 ? -boJ[l] : 0.4f * boJ[l], 1.2f); boBk[l] += (back + 1.5f * kick - boBk[l]) * f_min(dt * (back + 1.5f * kick > boBk[l] ? 1500 : 190), 1.0f);
-      if (boBk[l] > 0.02f) out += boNow * boBk[l] * (l ? 0.2f : 1.0f) * (boX[l].bp(nz, f_min(1500 * TAU * dt, 0.7f), 0.9f) * 2.6f + kick * s2 * 0.4f);
+      if (boBk[l] > 0.02f) out += boNow * boBk[l] * (l ? 0.2f : 1.0f) * boX[l].bp(nz, f_min((560 + 1500 * f_min(boBk[l], 1.2f)) * TAU * dt, 0.7f), 0.8f) * 2.6f;
     }
   }
-  // blow-off: a jet of air, bright while the pressure is high and duller as it empties. Back into the intake it is only a sigh.
-  bovPk += (bovJet - bovPk) * f_min(dt * (bovJet > bovPk ? 700.0f : 40.0f), 1.0f);
+  // Lifting off. The valve opens with a knock and the pressure rushes out: bright at first, then lower and lower as the pipes
+  // empty, with the wheel still choking a little underneath. Vented to the air it is a sneeze, back into the intake it is a "stu"
+  // behind the air filter. A diesel has no throttle to slam and no valve: only the breath of the pipes going slack.
+  const float slack = diesel && forced == 1 && thrCmd < 0.1f ? f_clamp((res[rChg].p - res[rBox].p) * 1e-5f - 0.05f, 0, 1.2f) * 0.5f : 0, jet = f_max(bovJet, slack);
+  if (jet > bovPk + 0.12f && bovHit < 0.01f && !diesel) { bovHit = f_min(jet, 1.0f); bovRp = 0; } bovHit -= bovHit * f_min(dt * 55, 1.0f);
+  bovPk += (jet - bovPk) * f_min(dt * (jet > bovPk ? 420.0f : diesel ? 9.0f : 13.0f), 1.0f);
   if (bovPk > 1e-3f) {
-    const int open = PV(bov) > 1.5f; const float nz = noise() * nzS, e = f_min(bovPk, 1.4f); bovN += (noise() * nzS - bovN) * f_min(dt * 260, 1.0f);
-    const float j = bovA.bp(nz, f_min((open ? 1700 + 3300 * e : 900 + 1500 * e) * TAU * dt, 0.8f), 1.1f) + (open ? 0.35f * (nz - bovA.b) : 0.0f); bovLp += (j - bovLp) * f_min(dt * TAU * (open ? 7500 : 2600), 1.0f);
-    out += bovLp * e * (1 + f_clamp(bovN * 7, -0.45f, 0.45f)) * boNow * (open ? 3.4f : 1.9f);
+    const int open = PV(bov) > 1.5f && !diesel; const float nz = noise() * nzS, e = f_min(bovPk, 1.4f), es = f_sqrt(e); bovRp += dt * TAU * (13 + 13 * e); if (bovRp > TAU) bovRp -= TAU;
+    const float f1 = open ? 700 + 1300 * es : 480 + 620 * es, f2 = open ? 2200 + 2600 * es : 1250 + 1500 * es, f3 = open ? 5200 + 2500 * es : 3000 + 1700 * es;
+    const float j = bovA.bp(nz, f_min(f1 * TAU * dt, 0.6f), 0.5f) + bovB.bp(nz, f_min(f2 * TAU * dt, 0.7f), 0.42f) * (0.30f + 0.75f * es) + bovC.bp(nz, f_min(f3 * TAU * dt, 0.85f), 0.9f) * (open ? 0.75f : 0.40f) * e;
+    bovN += (noise() * nzS - bovN) * f_min(dt * 260, 1.0f); const float beat = 1 - (diesel ? 0.12f : 0.42f) * f_clamp(e * 2, 0.35f, 1) * (0.5f + 0.5f * f_sinq(bovRp));
+    bovLp += (j - bovLp) * f_min(dt * TAU * (open ? 7000 : 3600), 1.0f);
+    out += boNow * (bovLp * es * beat * (1 + f_clamp(bovN * 5, -0.35f, 0.35f)) * (diesel ? 0.30f : open ? 1.7f : 0.95f) + bovHit * bovT.bp(nz, f_min(340 * TAU * dt, 0.3f), 0.9f) * (open ? 2.0f : 1.6f));
   }
   return out * PV(turboVol);
 }
@@ -997,6 +1041,10 @@ int run(int frames) {
         }
       }
     }
+
+    // A chain of plain chambers swallows more and more as the engine turns faster, until only a thin note is left. Real silencers have
+    // tubes full of holes and thin walls: the low notes of every bang always get through, and they grow with the engine.
+    if (shellK > 0) { float q[2] = {0, 0}; for (int i = 0; i < ncyl; i++) q[cyl[i].line] += f_max(cyl[i].mdEx, 0.0f); for (int l = 0; l < nLine; l++) { const float d = (q[l] - shellQ[l]) * shellK; shellQ[l] = q[l]; shellA[l] += (d - shellA[l]) * shellF; shellB[l] += (shellA[l] - shellB[l]) * shellF; } }
 
     // Where pipes meet: one common pressure, no mass left behind (constant-pressure junction).
     // Gas that leaves the junction has the junction's own density, whatever fills the pipe it goes into.
@@ -1175,15 +1223,20 @@ int run(int frames) {
     // ------------------------------------------------ sound, in pascal at one metre
     // Loud waves travel faster at their crest than at their foot, so on the way out every pulse grows a steep front: it is what
     // makes a hard-working engine rasp. Pipes made of 3 cm cells lose part of it, and it is put back here.
+    // With few cylinders every bang is heard on its own, and no two are alike: a manifold cast around the engine has a longer way
+    // and a tighter bend for some of them. It is the growl of an ordinary four; without it the pipe only hums one note.
+    if (rough > 0) { const float st = dDeg * grStep; for (int k = 0; k < 3; k++) grain[k].run(st); }
     float raw[2]; exAt = (exAt + 1) & 63;
     for (int l = 0; l < 2; l++) {
       exQ[l] += qEx[l] - exQ[l] * slk; exLine[l][exAt] = exQ[l] * steepA;                  // speed of the gas at the mouth, without its steady part
-      float d = f_clamp(steepD - steepK * exU[l], 2.0f, 60.0f); int i = (int)d; float t = d - i, a = exLine[l][(exAt - i + 1) & 63], b = exLine[l][(exAt - i) & 63], c = exLine[l][(exAt - i - 1) & 63], e = exLine[l][(exAt - i - 2) & 63];
+      float d = f_clamp(steepD + grain[l].d - steepK * exU[l], 2.0f, 60.0f); int i = (int)d; float t = d - i, a = exLine[l][(exAt - i + 1) & 63], b = exLine[l][(exAt - i) & 63], c = exLine[l][(exAt - i - 1) & 63], e = exLine[l][(exAt - i - 2) & 63];
       float u = b + 0.5f * t * (c - a + t * (2 * a - 5 * b + 4 * c - e + t * (3 * (b - c) + e - a))), y = (u - exU[l]) * soundK; exU[l] = u;
-      float n = noise() * nzS * vEx[l] * 0.25e5f;                                      // the bursts of the jet itself
+      float n = noise() * nzS * vEx[l] * 0.25e5f * grNz;                                      // the bursts of the jet itself
       exNz[l] += (n - exNz[l]) * nzk; exN2[l] += (exNz[l] - exN2[l]) * nzh;
       if (coarse) y = fill[l].run(y);
-      raw[l] = edge[l].run(y) + exN2[l];
+      y = edge[l].run(y); if (grMidK > 0) y += grMidK * grMid[l].run(y);
+      if (shellK > 0) { const float e = f_abs(shellA[l]); shellE[l] += (e - shellE[l]) * f_min(dt * (e > shellE[l] ? 3000 : 500), 1.0f); const float n = shellNz[l].lp(noise() * nzS * shellE[l] * shellT * f_min(rpm / PV(redline) * 1.5f, 1.3f), f_min(1700 * TAU * dt, 0.7f), 1.3f); shellL[l] += (n - shellL[l]) * f_min(300 * TAU * dt, 1.0f); y += shellB[l] + shellP * (shellA[l] - shellB[l]) + n - shellL[l]; }
+      raw[l] = (y + exN2[l]) * grain[l].g;
     }
     if (nLine == 2 || PV(exMode) < 0.5f) {
       // Two tailpipes are never at the same distance from you. The far one arrives a little later and a little softer, so the
@@ -1193,21 +1246,23 @@ int run(int frames) {
       outEx[0][f] = raw[0] * near + far * wide * farG * 1.4f; outEx[1][f] = raw[0] * wide + far * near * (0.3f + 0.7f * farG);
     } else outEx[0][f] = outEx[1][f] = raw[0] * 0.72f;
     inLp += (qIn * sr * micScale - inLp) * 0.8f; inNz += (noise() * nzS * vIn * 0.3f - inNz) * nik;
-    outIn[f] = edge[2].run(inLp) + inNz;
+    outIn[f] = (edge[2].run(inLp) + inNz) * grain[2].g;
 
     // block: cylinder pressure steps, valve seating and gears. Broad and dull: a block is bolted to a car, it does not ring.
     float rr = rpm * 1e-3f;
     for (int i = 0; i < ncyl; i++) {
       Cyl& c = cyl[i];
       if (prevSeat[i] > 0 && c.liftIn <= 0) tick += (0.75f + 0.25f * noise()) * (0.12f + 0.10f * rr);
+      if (rough > 0 && prevSeat[i + MAXCYL] <= 0 && c.liftEx > 0) grain[c.line].next(1 + rough * (GR_A * grOut[i] + GR_B * PV(cyclic) * rng.gauss()), rough * sr * 1e-3f * (GR_C * grLate[i] + GR_D * PV(cyclic) * rng.gauss()));
+      if (rough > 0 && prevSeat[i] <= 0 && c.liftIn > 0) grain[2].next(1 + rough * (0.20f * PV(spread) * ODD[(i * 3 + 7) & 15] + 0.07f * PV(cyclic) * rng.gauss()), 0);
       if (prevSeat[i + MAXCYL] > 0 && c.liftEx <= 0) tick += (0.75f + 0.25f * noise()) * (0.12f + 0.10f * rr);
       prevSeat[i] = c.liftIn; prevSeat[i + MAXCYL] = c.liftEx;
     }
     blockLp += (dpSum * 1e-5f * (sr / 48000.0f) - blockLp) * 0.35f;
     blockHp += (blockLp - blockHp) * 0.06f;
-    float ex = (blockLp - blockHp) * (diesel ? 1.6f : 5.5f) + tick * 5.0f; tick *= 0.55f;
+    float ex = (blockLp - blockHp) * (diesel ? 1.6f : 5.5f * (1 + GR_E * rough)) + tick * 5.0f; tick *= 0.55f;
     float me = bpm[0].run(ex) * 0.75f + bpm[1].run(ex) * 0.65f + bpm[2].run(ex) * 0.45f + bpm[3].run(ex) * 0.30f + bpm[4].run(ex) * 0.17f + bpm[5].run(ex) * 0.10f;
-    if (diesel) me += dieselVoice(th, blockLp);
+    if (diesel) me += 1.25f * dieselVoice(th, blockLp);
     if (PV(gearWhine) > 0 && (mode == 1 || mode == 4)) {
       // gear teeth: a thin line that follows the shafts and leans on the torque
       static const float teeth[8] = {0, 13, 17, 21, 25, 28, 31, 33}; int g = mode == 1 ? curGear : (int)f_clamp(PV(gearNo) < 0 ? 1 : PV(gearNo), 0, 7);
