@@ -85,7 +85,7 @@ static void design(const Spec& s, float* P) {
   // the vehicle around it, for whoever wants one
   const float kw = s.cc / 1000 * (55 + 60 * c) * (1 + b); const int bike = s.cc < 1300 && (n <= 2 || c > 0.55f) && !(s.mass > 400);
   set(P_mass, s.mass > 0 ? s.mass : dRound(bike ? 150 + s.cc * 0.09f : f_clamp(780 + 2.1f * kw + (diesel ? 150 : 0) - 380 * race, 620, 2100), 10)); set(P_cda, bike ? 0.36f : 0.62f); set(P_wheelR, 0.31f);
-  const float vmax = s.topSpeed > 0 ? s.topSpeed / 3.6f : f_clamp(dCbrt(kw * 1000 * 0.85f / (0.6f * P[P_cda])), 15, 105), g6 = red * PI / 30 * 0.31f / vmax / 1.02f / 4, ratio = bike ? 2.6f : 4.4f, k[6] = {1, 0.655f, 0.47f, 0.36f, 0.285f, 1 / ratio};
+  const float vmax = s.topSpeed > 0 ? s.topSpeed / 3.6f : f_clamp(dCbrt(kw * 1000 * 0.85f / (0.6f * P[P_cda])), 15, 105), g6 = red * PI / 30 * 0.31f / vmax / 1.02f / 4, ratio = bike ? 2.6f : 4.4f, k[6] = {1, bike ? 0.76f : 0.655f, bike ? 0.615f : 0.47f, bike ? 0.515f : 0.36f, bike ? 0.443f : 0.285f, 1 / ratio};
   set(P_shiftKind, bike || c > 0.75f ? 0 : 2); set(P_shiftMs, bike ? 90 : c > 0.75f ? 140 : dRound(520 - 200 * c, 10)); set(P_gears, 6); set(P_g7, 0); set(P_g8, 0); set(P_finalG, 4); for (int i = 0; i < 6; i++) set(P_g1 + i, dRound(g6 * ratio * k[i], 0.001f));
 }
 

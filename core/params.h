@@ -28,7 +28,7 @@
   /* mechanics */ \
   X(friction, 1) X(inertia, 0.12) \
   /* electric motor: with evKw above zero there is no combustion engine at all. Peak power, peak torque, pole pairs, teeth of the pinion, switching frequency of the inverter */ \
-  X(evKw, 0) X(evNm, 0) X(evPoles, 4) X(evTeeth, 25) X(evPwm, 9000) \
+  X(evKw, 0) X(evNm, 0) X(evPoles, 4) X(evTeeth, 25) X(evPwm, 9000) X(evSound, 0) X(evTone, 1) X(evAmt, 1) X(evWhine, 1) X(evSeed, 1) \
   /* environment */ \
   X(ambT, 293) X(ambP, 1.013) \
   /* numerics */ \

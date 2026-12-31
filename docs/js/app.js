@@ -1,6 +1,6 @@
 import { T } from './text.js';
 import { LAYOUTS, layoutById, cylinders, crankPins, firingOrder, intervals, evenFire, balance } from './layouts.js';
-import { SIMPLE_DEFAULT, design, toSpec, release, PIPES } from './designer.js';
+import { SIMPLE_DEFAULT, design, toSpec, release, PIPES, HUMS } from './designer.js';
 import { CARS, CHECKED, carById } from './cars.js';
 import { SECTIONS, PARAM, PRESETS, LIVE, RETUNE } from './params.js';
 import { Audio, wasmBytes, wav, zip } from './audio.js';
@@ -221,7 +221,7 @@ function buildSimple() {
   function choiceNow(items, get, set, cls) { const b0 = binds.length, b = choice(items, get, set, cls), mine = binds.splice(b0); lays.sync = () => mine.forEach(f => f()); return b; }
   const boost = Q(null, null, val(t('qBoost'), () => nf(s().boost, 2) + ' bar'), slider({ min: 0.2, max: 2.5, step: 0.05, get: () => s().boost, set: (v, c) => setS('boost', +v.toFixed(2), c) })); binds.push(() => (boost.hidden = s().air === 'na'));
   const note = el('div', { className: 'bar' }, el('p', { className: 'note', style: 'margin:0' }), el('button', { className: 'btn', on: { click: () => change(q => (q.over = {})) } }, t('customReset'))); binds.push(() => { const n = Object.keys(state.over).length; note.hidden = !n; note.firstChild.textContent = t(n === 1 ? 'custom1' : 'custom', { n }); });
-  if (state.simple.ev) { box.replaceChildren(carBar(), el('p', { className: 'note' }, t('evNote'))); return; }
+  if (state.simple.ev) { box.replaceChildren(carBar(), humBar(), el('p', { className: 'note' }, t('evNote'))); return; }
   box.replaceChildren(carBar(), pipeBar(),
     Q(t('qLayout'), t('qLayoutS'), famBox, lays),
     Q(null, null, val(t('qCc'), () => (s().cc < 1000 ? nf(s().cc) + ' cm³' : nf(s().cc / 1000, s().cc % 100 ? 2 : 1) + ' L')), slider({ min: 50, max: 9000, log: true, get: () => s().cc, set: (v, c) => setS('cc', ccNice(v), c) })),
@@ -250,6 +250,7 @@ const at = (rpm, k) => { const d = dyno; if (!d || !d.done) return null; const q
 const plateau = c => (c.nmTo > c.nmAt ? c.nmAt * 0.4 + c.nmTo * 0.6 : c.nmAt), psOut = v => v * 0.98632;
 // the exhaust can be opened while the engine runs
 const pipeBar = () => el('div', { className: 'q' }, el('h2', {}, t('qPipe')), el('p', { className: 'sub' }, t('qPipeS')), choice(PIPES.map(p => [p, t('pipe_' + p)]), () => state.pipe || 'stock', v => change(s => { if (v === 'stock') delete s.pipe; else s.pipe = v; })));
+const humBar = () => el('div', { className: 'q' }, el('h2', {}, t('qHum')), el('p', { className: 'sub' }, t('qHumS')), choice([[undefined, t('humOwn')], ...HUMS.map(k => [k, t('hum' + k)])], () => state.hum, v => change(s => { if (v === undefined) delete s.hum; else s.hum = v; })));
 function carBar() {
   const box = el('div', { className: 'car' }); binds.push(() => {
     const c = theCar(); if (!c) { box.replaceChildren(el('button', { className: 'btn go', on: { click: showCars } }, t('pickCar')), el('p', { className: 'sub' }, t('carSub', { n: CARS.length }))); return; }
@@ -299,7 +300,7 @@ function buildExpert() {
   });
   const filter = () => { query = find.value.trim().toLowerCase(); secEls.forEach(d => { let n = 0; d.rows.forEach(r => { const ok = !query || r.find.includes(query); r.hidden = !ok; n += ok; }); d.hidden = !n; d.open = query ? n > 0 : openSec.has(d.id0); }); }; find.addEventListener('input', filter);
   const reset = el('button', { className: 'btn', on: { click: () => change(q => (q.over = {})) } }, t('customReset')); binds.push(() => (reset.hidden = !Object.keys(state.over).length));
-  if (state.simple.ev) { box.replaceChildren(carBar(), el('p', { className: 'note' }, t('evNote'))); return; } secs.append(...secEls); box.replaceChildren(carBar(), pipeBar(), find, secs, el('div', { className: 'bar' }, reset)); if (query) filter();
+  if (state.simple.ev) { box.replaceChildren(carBar(), humBar(), el('p', { className: 'note' }, t('evNote'))); return; } secs.append(...secEls); box.replaceChildren(carBar(), pipeBar(), find, secs, el('div', { className: 'bar' }, reset)); if (query) filter();
 }
 function customLayout() {
   const box = el('div', { className: 'par' }); let d = null;
@@ -415,7 +416,7 @@ async function deliver(name, data, type) { const blob = data instanceof Blob ? d
 async function record() { if (!recOn) { if (!wanted) await startStop(); audio.post({ t: 'rec', on: true }); } else audio.post({ t: 'rec', on: false }); recOn = !recOn; const b = $('rec'); if (b) b.textContent = t(recOn ? 'sRecStop' : 'sRec'); }
 function loops() { const red = spec.params.redline, lo = Math.max(900, Math.round(spec.params.idle / 50) * 50); loopFiles = []; $('loopGo').disabled = true; worker(0).postMessage({ t: 'loops', id: ++job, spec: { params: spec.params, cyl: spec.cyl }, rpms: Array.from({ length: 8 }, (_, i) => Math.round(lo * Math.pow(red / lo, i / 7) / 50) * 50), mix }); if (dyno && !dyno.done) later('dyno', runDyno, 100); }
 const enc = s => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(s)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const pack = () => 'e-' + enc(isStock() && !state.name ? { c: state.car, e: state.pipe } : { e: state.pipe, n: engineName(), s: state.simple, o: state.over, c: state.car });
+const pack = () => 'e-' + enc(isStock() && !state.name ? { c: state.car, e: state.pipe, h: state.hum } : { e: state.pipe, h: state.hum, n: engineName(), s: state.simple, o: state.over, c: state.car });
 // the text file read by eaes_load_text() in the C library and by the web module
 const engineText = () => `# ${engineName()}\n# EAEngineSim engine file\n${spec.cyl.map(c => `cyl ${c.bank} ${+c.fire.toFixed(3)} ${c.line} ${c.group}`).join('\n')}\n${Object.entries(spec.params).map(([k, v]) => `${k} ${v}`).join('\n')}\n`;
 function showGame() {
@@ -428,7 +429,7 @@ function showGame() {
 function unpack(txt) {
   let s = String(txt).trim(); const h = s.lastIndexOf('e-'); let o;
   if (s.startsWith('{')) o = JSON.parse(s); else { if (h < 0) throw 0; o = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.slice(s.lastIndexOf('#') + 1).replace(/^e-/, '').replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)))); }
-  const pipe = o && PIPES.includes(o.e) ? { pipe: o.e } : {}; if (o && o.c && !o.s && carById(o.c)) return { ...carState(carById(o.c)), ...pipe };
+  const pipe = o && PIPES.includes(o.e) ? { pipe: o.e } : {}; if (o && HUMS.includes(o.h)) pipe.hum = o.h; if (o && o.c && !o.s && carById(o.c)) return { ...carState(carById(o.c)), ...pipe };
   if (!o || !o.s) throw 0; const simple = { ...SIMPLE_DEFAULT }, src = o.s; simple.layout = layoutById(src.layout).id; simple.cc = Math.min(20000, Math.max(30, +src.cc || 1600)); simple.style = Math.min(1, Math.max(0, +src.style || 0)); simple.boost = Math.min(3, Math.max(0.1, +src.boost || 0.8)); simple.heads = src.heads === 2 ? 2 : 4; if (['na', 'turbo', 'super'].includes(src.air)) simple.air = src.air; if (['quiet', 'sport', 'open'].includes(src.exhaust)) simple.exhaust = src.exhaust; if (['mid', 'rear'].includes(src.place)) simple.place = src.place; if (['rwd', 'fwd', 'awd'].includes(src.drive)) simple.drive = src.drive; if (src.cvt) simple.cvt = 1; if (src.bike) simple.bike = 1; if (src.ev) simple.ev = 1; if (['dct', 'auto', 'amt', 'seq', 'manual'].includes(src.box)) simple.box = src.box; if (+src.front) simple.front = Math.min(0.75, Math.max(0.25, +src.front)); if (+src.grip) simple.grip = Math.min(2, Math.max(0.5, +src.grip)); if (['petrol', 'e85', 'diesel', 'methanol'].includes(src.fuel)) simple.fuel = src.fuel;
   const c = src.custom; if (c && ['I', 'V', 'B'].includes(c.kind) && c.n >= 1 && c.n <= 16 && Array.isArray(c.fire) && c.fire.length === c.n) simple.custom = { kind: c.kind, n: c.n | 0, v: +c.v || 0, fire: c.fire.map(x => ((+x || 0) % 720 + 720) % 720) };
   const safe = src => { const out = {}; for (const k in src || {}) { const p = PARAM[k], v = +src[k]; if (p && Number.isFinite(v)) out[k] = p.options ? (p.options.some(q => q[0] === v) ? v : p.options[0][0]) : Math.min(p.max, Math.max(p.min, v)); } return out; }, over = safe(o.o); if (src.fix) { simple.fix = safe(src.fix); if (+src.fix.gears) simple.fix.gears = Math.min(8, Math.max(4, Math.round(+src.fix.gears))); } if (+src.top) simple.top = Math.min(600, Math.max(30, +src.top)); return { name: String(o.n || '').slice(0, 40), simple, over, preset: null, car: carById(o.c) ? o.c : undefined, ...pipe };

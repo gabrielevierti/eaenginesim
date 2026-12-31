@@ -82,7 +82,7 @@ export function design(s) {
   p.cda = bike ? 0.36 : 0.62; p.wheelR = 0.31;
   const vmax = s.top ? s.top / 3.6 : clamp(Math.cbrt(kw * 1000 * 0.85 / (0.6 * p.cda)), 15, 105), top = red * Math.PI / 30 * p.wheelR / vmax / 1.02;
   // the first gear is for starting, the steps get closer and closer; with seven or eight gears the last one only saves fuel
-  const N = F.gears || 6, over = N > 6 ? 0.8 : 1, ratio = bike ? 2.6 : { 4: 3.6, 5: 4 }[N] || 4.4, m = N > 6 ? N - 1 : N, STEPS = [1, 0.655, 0.47, 0.36, 0.285, 1 / ratio], g6 = top / 4;
+  const N = F.gears || 6, over = N > 6 ? 0.8 : 1, ratio = bike ? 2.6 : { 4: 3.6, 5: 4 }[N] || 4.4, m = N > 6 ? N - 1 : N, STEPS = bike ? [1, 0.76, 0.615, 0.515, 0.443, 1 / ratio] : [1, 0.655, 0.47, 0.36, 0.285, 1 / ratio], g6 = top / 4;
   p.shiftKind = bike || c > 0.75 ? 0 : 2; p.shiftMs = bike ? 90 : c > 0.75 ? 140 : r(520 - 200 * c, 10);      // racy ones with two clutches, the others by hand
   p.finalG = 4; p.gears = N; for (let i = 1; i <= 8; i++) p['g' + i] = i > N ? 0 : i > m ? r(g6 * over, 0.001) : r(g6 * ratio * (m === 6 ? STEPS[i - 1] : Math.pow(ratio, -Math.pow((i - 1) / (m - 1), 0.78))), 0.001);
   return Object.assign(p, F);
@@ -112,9 +112,13 @@ export function pipeWork(p, at, cc) {
   return q;
 }
 
+// The voice of an electric car: the one it came with, or another
+export const HUMS = [0, 1, 2, 3, 4, 5];
+export const humWork = (p, k) => ({ ...p, evSound: k, evAmt: k ? Math.max(p.evAmt, 1) : 0, evWhine: k === 5 ? 1.6 : k === 4 ? 0.15 : k ? Math.min(p.evWhine, 0.5) : Math.max(p.evWhine, 0.9), loud: k ? 0.85 : p.loud });
+
 // simple choices + manual changes -> what the core needs
 export function toSpec(state) {
   const L = state.simple.custom || layoutById(state.simple.layout);
-  const auto = design(state.simple); let params = { ...auto, ...state.over }; params = pipeWork(params, state.pipe, Math.PI / 4 * params.bore ** 2 * params.stroke * L.n / 1000);
+  const auto = design(state.simple); let params = { ...auto, ...state.over }; params = pipeWork(params, state.pipe, Math.PI / 4 * params.bore ** 2 * params.stroke * L.n / 1000); if (params.evKw > 0 && HUMS.includes(state.hum)) params = humWork(params, state.hum);
   return { params, auto, layout: L, cyl: cylinders(L), cc: Math.PI / 4 * params.bore ** 2 * params.stroke * L.n / 1000 };
 }

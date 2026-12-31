@@ -106,7 +106,7 @@ Or build it by ear on the page: Sound tab, "Engine file".
 
 **Exhaust.** `eaes_set_exhaust(e, 0..3)`: as the factory made it, valves closed, valves open, straight pipe without catalyst. It can be changed while the engine runs. The freer the pipe, the louder and the more it crackles. In the browser it is `engine.exhaust('straight')`.
 
-**Electric cars.** They are in the list like the others and answer the same calls: one gear, no idle, `clutch_lock` always 1, negative torque when the foot is off the pedal. For a motor of your own set `evKw`, `evNm`, `redline`, `evPoles` and `evTeeth`.
+**Electric cars.** They are in the list like the others and answer the same calls: one gear, no idle, `clutch_lock` always 1, negative torque when the foot is off the pedal. For a motor of your own set `evKw`, `evNm`, `redline`, `evPoles` and `evTeeth`. `evSound` chooses the added voice (0 none, 1 growl, 2 chord, 3 turbine, 4 fake engine with gears, 5 howling gears), `evTone` its pitch, `evAmt` how much of it, `evWhine` how much of the machine, `evSeed` what makes this machine different from the others.
 
 **Rev limiter.** It beats by itself in the loop. `eaes_set_param(e, "limiter", 0..2)` chooses gentle, fast or hard, `"limHz"` the rhythm. If you use `eaes_set_rpm()`, let the revs go a little past `redline` to hear it. While it works, everything above 3 kHz is turned down a little, because burns that late and that hard would hurt in headphones.
 
