@@ -100,11 +100,11 @@ Or build it by ear on the page: Sound tab, "Engine file".
 
 **3D sound.** `eaes_render_stems()` gives exhaust, intake, engine block and boost apart, in mono.
 
-**Turbo and supercharger.** They have a source of their own, `EAES_BOOST`: breath, blow-off and flutter of a turbo, whine of a supercharger. At steady full gas a turbo stays well below the engine; you hear it while the pressure builds and when the foot comes off the pedal. A diesel has no throttle and no such valve, so there it is only a soft sigh. `eaes_set_mix(e, EAES_BOOST, 1.5f)` raises it, 0 takes it away. `eaes_set_param(e, "bov", x)` chooses the blow-off valve: 0 none (it flutters), 1 back into the intake, 2 to the open air.
+**Turbo and supercharger.** They have a source of their own, `EAES_BOOST`: breath, blow-off and flutter of a turbo, whine of a supercharger. At steady full gas a turbo stays well below the engine; you hear it while the pressure builds and when the foot comes off the pedal. A diesel has no throttle and no such valve, so there it is only a soft sigh. `eaes_set_mix(e, EAES_BOOST, 1.5f)` raises it, 0 takes it away. `eaes_set_param(e, "bov", x)` chooses the blow-off valve: 0 none (it flutters), 1 back into the intake, 2 to the open air. `"scKind"` chooses the supercharger: 0 three lobes, 1 four twisted lobes, 2 twin screw, 3 spiral, 4 impeller. It changes the voice, not the power.
 
 **Effects.** The output carries `flame` (jumps up when unburnt fuel goes off in the exhaust), `exhaust_temp_c`, `shake_nm` and `firing_hz` for rumble and camera, `fuel_g_s`, `limiter`, `knock`.
 
-**Rev limiter.** It beats by itself in the loop. `eaes_set_param(e, "limiter", 0..2)` chooses gentle, fast or hard, `"limHz"` the rhythm. If you use `eaes_set_rpm()`, let the revs go a little past `redline` to hear it.
+**Rev limiter.** It beats by itself in the loop. `eaes_set_param(e, "limiter", 0..2)` chooses gentle, fast or hard, `"limHz"` the rhythm. If you use `eaes_set_rpm()`, let the revs go a little past `redline` to hear it. While it works, everything above 3 kHz is turned down a little, because burns that late and that hard would hurt in headphones.
 
 **Tone.** `"edge"` (0 to 2) sharpens or softens the voice, `"cyclic"` makes it more or less regular from one bang to the next, `"spread"` makes the cylinders more or less alike: 0 is a perfect engine, 1 a real one, 2 a tired one.
 
@@ -124,7 +124,7 @@ Engines one core can run at the same time, measured with `render --bench` on a 2
 
 Torque is the same at every level. What changes is the detail above a few kilohertz. A good rule: high for the player's car, medium for the cars nearby, low for the rest, recorded loops far away. `eaes_set_quality()` can be called while the engine runs.
 
-An engine takes about 200 KB of memory. The library with its 264 cars is about 310 KB.
+An engine takes about 200 KB of memory. The library with its 604 cars is about 540 KB.
 
 ### Build and try
 
@@ -173,7 +173,7 @@ The Sound tab makes a zip with eight speeds, throttle on and off, and a `loops.j
 
 ## What has been tested
 
-`tests/test.cpp` runs on Linux with GCC and Clang, also with the address, undefined-behaviour and thread sanitizers: all 264 cars at the three levels, the loop at different frame rates and delays, impossible inputs, engines from data, game and audio on different threads. `tools/check-drive.mjs` drives the cars with the gearbox of `car.js` and checks that the clutch never stays open. The browser module has been run in Chromium. A GitHub Action builds and checks the library on Linux, Mac and Windows at every push.
+`tests/test.cpp` runs on Linux with GCC and Clang, also with the address, undefined-behaviour and thread sanitizers: all 604 cars at the three levels, the loop at different frame rates and delays, impossible inputs, engines from data, game and audio on different threads. `tools/check-drive.mjs` drives the cars with the gearbox of `car.js` and checks that the clutch never stays open. The browser module has been run in Chromium. A GitHub Action builds and checks the library on Linux, Mac and Windows at every push.
 
 The Unity script and the Unreal steps have not been run in those programs yet: please open an issue if something does not fit.
 

@@ -76,11 +76,11 @@ details.sec summary small{font-weight:600;font-size:14px;color:var(--red)}
 .par .back{font-size:14px;font-weight:600;color:var(--red);text-decoration:underline;text-underline-offset:3px;min-height:30px}.par:not(.mod) .back{display:none}
 .par .opts{margin-top:8px}.par .opt{min-height:40px;padding:4px 12px;font-size:15px}
 .car{margin-top:16px;padding:14px 14px 2px;background:var(--enamel);border-radius:6px}.car h2{font-size:20px;font-weight:700;line-height:1.2}.car .sub{font-size:15px;line-height:1.4;margin:4px 0 12px}.car .bar{margin:0 0 12px}
-.dhead{position:sticky;top:-20px;z-index:2;background:var(--paper);margin:-20px -20px 0;padding:16px 20px 10px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;border-bottom:1.5px solid var(--line)}.dhead h2{margin:0}.dhead .find,.dhead .opts{grid-column:1/-1;margin:6px 0 0}.dhead .opt{min-height:38px;padding:4px 12px;font-size:15px}.dhead .btn{min-height:38px}
+.dhead{position:sticky;top:-20px;z-index:2;background:var(--paper);margin:-20px -20px 0;padding:16px 20px 10px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;border-bottom:1.5px solid var(--line)}.dhead h2{margin:0}.dhead .pick,.dhead .opts{grid-column:1/-1;margin:6px 0 0}.pick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.pick .find{margin:0}.dhead .opt{min-height:38px;padding:4px 12px;font-size:15px}.dhead .btn{min-height:38px}
 pre{margin:8px 0;padding:12px 14px;background:var(--face);color:var(--num);border-radius:5px;overflow-x:auto;font:13.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}.list button[aria-current=true]{box-shadow:inset 0 0 0 2px var(--red);border-radius:4px}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
 .btn{min-height:44px;padding:0 16px;border:1.5px solid var(--ink);border-radius:5px;background:var(--field);font-weight:700}.btn.go{background:var(--red);border-color:var(--red);color:var(--onred)}.btn:disabled{opacity:.45;cursor:default}
-input.find{width:100%;height:46px;border:1.5px solid var(--line);border-radius:5px;background:var(--field);padding:0 12px;font-size:16px;margin:14px 0 6px}
+input.find,select.find{width:100%;color:var(--ink);height:46px;border:1.5px solid var(--line);border-radius:5px;background:var(--field);padding:0 12px;font-size:16px;margin:14px 0 6px}
 
 #advice{padding:14px 0 6px}#advice h2{font-size:17px;font-weight:700;margin-bottom:4px}
 .tip{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:4px 10px;padding:10px 0;border-top:1px solid var(--line);align-items:center;font-size:15px;line-height:1.35}.tip svg{width:20px;height:20px}.tip .btn{min-height:38px;padding:0 12px;font-size:15px}

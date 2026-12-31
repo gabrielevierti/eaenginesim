@@ -19,7 +19,7 @@ let mode = saved.mode || 'simple', garage = saved.garage || [];
 const clone = o => JSON.parse(JSON.stringify(o));
 const carState = c => ({ name: '', simple: clone(c.simple), over: {}, preset: null, car: c.id });
 // Cars saved by an older version get today's calibration; the exhaust and the changes made by hand stay.
-const DATA = 6, renew = s => { const c = s && s.car && carById(s.car); if (!c) return s; const n = carState(c); return { ...s, simple: { ...n.simple, exhaust: s.simple.exhaust || n.simple.exhaust }, over: s.over || {} }; };
+const DATA = 8, renew = s => { const c = s && s.car && carById(s.car); if (!c) return s; const n = carState(c); return { ...s, simple: { ...n.simple, exhaust: s.simple.exhaust || n.simple.exhaust }, over: s.over || {} }; };
 if (saved.data !== DATA) { if (saved.state) saved.state = renew(saved.state); garage = garage.map(renew); }
 let state = saved.state || carState(carById('porsche-911-gt3-rs'));
 let spec = toSpec(state), hist = [], future = [];
@@ -251,16 +251,22 @@ function carBar() {
     box.replaceChildren(el('h2', {}, carName(c)), el('p', { className: 'sub' }, stock ? (a && b ? t('carDecl', { p: nf(psOut(c.ps)), u: t('pow'), pr: nf(c.psAt), q: nf(c.nm), qr: c.nmTo ? `${nf(c.nmAt)}–${nf(c.nmTo)}` : nf(c.nmAt), a: nf(a * PSK()), b: nf(b) }) : `${c.year}, ${LAY().name}, ${nf(c.cc)} cm³`) : t('carMod')), el('div', { className: 'bar' }, el('button', { className: 'btn go', on: { click: showCars } }, t('carChange')), stock ? '' : el('button', { className: 'btn', on: { click: () => open(carState(c)) } }, t('carReset'))));
   }); return box;
 }
-let carCls = '';
+let carCls = '', carBrand = '';
+const ALIAS = { Volkswagen: 'vw', Chevrolet: 'chevy', Lamborghini: 'lambo' }; // other words people type, besides the id
+const norm = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), byName = (a, b) => a.localeCompare(b, 'en', { numeric: true });
 function showCars() {
-  const find = el('input', { className: 'find', type: 'search', placeholder: t('carFind'), 'aria-label': t('carFind') }), out = el('div'), norm = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const chips = el('div', { className: 'opts' }), draw = () => {
-    const q = norm(find.value).split(/\s+/).filter(Boolean), list = CARS.filter(c => (!carCls || c.cls === carCls) && q.every(w => norm(`${carName(c)} ${c.year} ${c.layout.name}`).includes(w))), brands = [...new Set(list.map(c => c.brand))].sort((a, b) => a.localeCompare(b));
+  const find = el('input', { className: 'find', type: 'search', placeholder: t('carFind'), 'aria-label': t('carFindL') }), make = el('select', { className: 'find', 'aria-label': t('carMake') }), out = el('div'), chips = el('div', { className: 'opts' });
+  const draw = () => {
+    const inCls = CARS.filter(c => !carCls || c.cls === carCls), count = {}; inCls.forEach(c => { count[c.brand] = (count[c.brand] || 0) + 1; });
+    const all = Object.keys(count).sort(byName); if (carBrand && !count[carBrand]) all.push(carBrand);
+    make.replaceChildren(el('option', { value: '' }, `${t('carMakes')} (${inCls.length})`), ...all.map(b => el('option', { value: b }, `${b} (${count[b] || 0})`))); make.value = carBrand;
+    const q = norm(find.value).split(/\s+/).filter(Boolean), list = inCls.filter(c => (!carBrand || c.brand === carBrand) && q.every(w => norm(`${carName(c)} ${c.year} ${c.layout.name} ${c.id} ${ALIAS[c.brand] || ''}`).includes(w))), brands = [...new Set(list.map(c => c.brand))].sort(byName);
     [...chips.children].forEach(b => press(b, b.dataset.v === carCls));
-    out.replaceChildren(...(list.length ? brands.flatMap(b => [el('h3', {}, b), el('div', { className: 'list' }, list.filter(c => c.brand === b).map(c => el('div', {}, el('button', { 'aria-current': state.car === c.id, on: { click: () => { dlg.close(); open(carState(c)); $('stage').scrollIntoView({ block: 'nearest' }); } } }, c.model, el('small', {}, `${c.layout.name}, ${nf(c.cc / 1000, 1)} L, ${nf(psOut(c.ps))} ${t('pow')}, ${c.year}`)))))]) : [el('p', { className: 'note' }, t('carNone'))]));
+    out.replaceChildren(...(list.length ? brands.flatMap(b => [el('h3', {}, b), el('div', { className: 'list' }, list.filter(c => c.brand === b).sort((x, y) => byName(x.model, y.model)).map(c => el('div', {}, el('button', { 'aria-current': state.car === c.id, on: { click: () => { dlg.close(); open(carState(c)); $('stage').scrollIntoView({ block: 'nearest' }); } } }, c.model, el('small', {}, `${c.layout.name}, ${nf(c.cc / 1000, 1)} L, ${nf(psOut(c.ps))} ${t('pow')}, ${c.year}`)))))]) : [el('p', { className: 'note' }, t('carNone'))]));
   };
-  [['', 'cAll'], ['s', 'cS'], ['p', 'cP'], ['d', 'cD'], ['c', 'cC'], ['r', 'cR']].forEach(([v, k]) => chips.append(el('button', { className: 'opt', data: { v }, on: { click: () => { carCls = v; draw(); } } }, t(k))));
-  find.addEventListener('input', draw); draw(); dlg.replaceChildren(el('div', { className: 'dhead' }, el('h2', {}, t('pickCar')), el('button', { className: 'btn', on: { click: () => dlg.close() } }, t('close')), find, chips), out, el('p', { className: 'note', style: 'margin-top:18px' }, t('carNote', { n: CHECKED.size }))); if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0;
+  [['', 'cAll'], ['s', 'cS'], ['p', 'cP'], ['d', 'cD'], ['c', 'cC'], ['r', 'cR']].forEach(([v, k]) => chips.append(el('button', { className: 'opt', data: { v }, on: { click: () => { carCls = v; draw(); dlg.scrollTop = 0; } } }, t(k))));
+  find.addEventListener('input', () => { draw(); dlg.scrollTop = 0; }); make.addEventListener('change', () => { carBrand = make.value; draw(); dlg.scrollTop = 0; }); draw();
+  dlg.replaceChildren(el('div', { className: 'dhead' }, el('h2', {}, t('pickCar')), el('button', { className: 'btn', on: { click: () => dlg.close() } }, t('close')), el('div', { className: 'pick' }, find, make), chips), out, el('p', { className: 'note', style: 'margin-top:18px' }, t('carNote', { n: CHECKED.size }))); if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0;
 }
 function pickLayout(id) { const L = layoutById(id), s = state.simple, per = s.cc / LAY().n; let cc = s.cc; if (per && (s.cc < L.cc[0] * 0.6 || s.cc > L.cc[2] * 1.2)) cc = L.cc[1]; change(q => { release(q.simple, 'layout'); if (cc !== q.simple.cc) release(q.simple, 'cc', cc); delete q.simple.custom; q.car = undefined; q.simple.layout = id; q.simple.cc = cc; q.preset = null; ['exMode', 'cross', 'priUneven'].forEach(k => delete q.over[k]); }); }
 

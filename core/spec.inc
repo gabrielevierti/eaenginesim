@@ -75,7 +75,7 @@ static void design(const Spec& s, float* P) {
   set(P_tailLen, dRound(f_clamp(300 * litre, 120, 500) * (open ? 0.8f : 1) * pl[2], 10)); set(P_pipeGap, s.place == 2 ? 0.12f : 0.4f); set(P_tailDia, dRound(pipe * (quiet ? 0.86f : 0.98f), 0.5f)); set(P_tailTaper, open && c > 0.6f ? 1.25f : 1);
   const float comp = 10.7f * f_sqrt(flow);
   set(P_forced, (float)s.air); set(P_boost, dRound(b > 0 ? b : 0.8f, 0.05f)); set(P_boostTop, 0); set(P_boostFrom, 0.55f); set(P_compDia, dRound(f_clamp(comp, 26, 110), 0.5f)); set(P_turbArea, dRound(f_clamp(flow * 0.13f, 0.4f, 40), 0.1f)); set(P_turboJ, dRound(f_clamp(2.8f * f_pow(comp / 54, 4.5f), 0.1f, 90), 0.05f)); set(P_icEff, 0.75f);
-  set(P_scRatio, 2.36f); set(P_scDisp, dRound(s.cc / 1000 * 0.246f * (1 + b), 0.01f)); set(P_bov, open ? 2 : 1); set(P_antilag, 0);
+  set(P_scRatio, 2.36f); set(P_scDisp, dRound(s.cc / 1000 * 0.246f * (1 + b), 0.01f)); set(P_scKind, 1); set(P_bov, open ? 2 : 1); set(P_antilag, 0);
   set(P_fuel, (float)s.fuel); set(P_ron, c > 0.75f ? 102 : c > 0.3f ? 98 : 95); set(P_lamIdle, 1); set(P_lamPart, 1); set(P_lamFull, turbo ? 0.84f : 0.88f);
   set(P_ignAuto, 1); set(P_ca50, 8); set(P_advLow, 12); set(P_advMid, 28); set(P_advHigh, 34); set(P_advVac, 10); set(P_burnRate, h2 ? 1.08f : dRound(1 - 0.06f * c, 0.01f)); set(P_cyclic, 1);
   set(P_redline, red); set(P_limiter, quiet || diesel ? 0 : open ? 2 : 1); set(P_limHz, open && !quiet && !diesel ? 11 : 18); set(P_idle, s.idle > 0 ? s.idle : dRound(f_clamp(680 + 200 * c + 700 * small + f_max(0, dur + (h2 ? 8 : 0) - 208) * 7 + 1700 * race * race * race, 600, 4500), 10)); set(P_pops, quiet || diesel ? 0 : dRound(0.15f + 0.6f * c, 0.05f)); set(P_fuelCut, 1);

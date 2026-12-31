@@ -18,7 +18,7 @@
   X(exMode, 1) X(cross, 0) X(priLen, 700) X(priDia, 41) X(priTaper, 1) X(priUneven, 0) X(secLen, 400) X(secDia, 48) \
   X(colLen, 900) X(colDia, 58) X(cat, 1) X(midLen, 900) X(mufType, 0) X(mufVol, 14) X(mufAbs, 0.5) X(tailLen, 500) X(tailDia, 55) X(tailTaper, 1) X(pipeGap, 0.4) X(edge, 1) \
   /* forced induction: 0 none, 1 turbo, 2 roots, 3 centrifugal */ \
-  X(forced, 0) X(boost, 0.8) X(boostTop, 0) X(boostFrom, 0.55) X(compDia, 50) X(turbArea, 5) X(turboJ, 2.5) X(icEff, 0.75) X(scRatio, 2) X(scDisp, 1) X(bov, 1) X(turboVol, 1) X(antilag, 0) \
+  X(forced, 0) X(boost, 0.8) X(boostTop, 0) X(boostFrom, 0.55) X(compDia, 50) X(turbArea, 5) X(turboJ, 2.5) X(icEff, 0.75) X(scRatio, 2) X(scDisp, 1) X(scKind, 1) X(bov, 1) X(turboVol, 1) X(antilag, 0) \
   /* fuel: 0 petrol, 1 E85, 2 diesel, 3 methanol */ \
   X(fuel, 0) X(ron, 98) X(lamIdle, 1) X(lamPart, 1) X(lamFull, 0.88) \
   /* ignition: ignAuto 1 = best torque with knock control */ \

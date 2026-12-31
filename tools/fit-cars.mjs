@@ -40,17 +40,21 @@ function fitNA(car) {
   const red = car.simple.fix.redline, base = toSpec({ simple: { ...car.simple, fix: { ...car.simple.fix, headFlow: undefined, inDur: undefined, exDur: undefined, runLen: undefined, friction: undefined } }, over: {} }).auto;
   const clean = { ...toSpec({ simple: { ...car.simple, fix: { bore: car.simple.fix.bore, stroke: car.simple.fix.stroke, cr: car.simple.fix.cr, redline: red, itb: car.simple.fix.itb } }, over: {} }).auto };
   const rpms = [red * 0.33, red * 0.5, car.nmAt, (car.nmAt + car.psAt) / 2, car.psAt, red].map(Math.round), Tp = car.ps * PS * 30000 / Math.PI / car.psAt;
+  const most = car.cls === 'r' || car.cls === 's' ? 270 : 244;      // a wilder cam than this does not idle in a road car
   const vtec = car.simple.fix.vvl === 1;             // two cam profiles: a calm one that is known, and the wild one to find
-  const map = x => vtec ? { headFlow: +clamp(x[0], 0.6, 1.5).toFixed(3), inDur: 198, exDur: 196, vvlDur: Math.round(clamp(30 + x[1] * 100, 8, 70)), vvlLift: 3, runLen: Math.round(clamp(clean.runLen * x[2], 60, 700)), friction: +clamp(x[3], 0.55, 1.7).toFixed(3) } : ({ headFlow: +clamp(x[0], 0.6, 1.5).toFixed(3), inDur: Math.round(clamp(clean.inDur + x[1] * 100, 165, 270)), exDur: Math.round(clamp(clean.exDur + x[1] * 100, 165, 270)), runLen: Math.round(clamp(clean.runLen * x[2], 60, 700)), friction: +clamp(x[3], 0.55, 1.7).toFixed(3) });
+  const map = x => vtec ? { headFlow: +clamp(x[0], 0.6, 1.5).toFixed(3), inDur: 198, exDur: 196, vvlDur: Math.round(clamp(30 + x[1] * 100, 8, 70)), vvlLift: 3, runLen: Math.round(clamp(clean.runLen * x[2], 60, 700)), friction: +clamp(x[3], 0.55, 1.7).toFixed(3) } : ({ headFlow: +clamp(x[0], 0.6, 1.5).toFixed(3), inDur: Math.round(clamp(clean.inDur + x[1] * 100, 165, most)), exDur: Math.round(clamp(clean.exDur + x[1] * 100, 165, most)), runLen: Math.round(clamp(clean.runLen * x[2], 60, 700)), friction: +clamp(x[3], 0.55, 1.7).toFixed(3) });
+  const race = car.cls === 'r', low = race || car.cls === 's' ? 0.62 : 0.7, pull = race ? 0.6 : 2.5;      // how much torque must be there at a third of the revs, and how much it matters
   const cost = x => {
     const c = curve(fast, car, map(x), rpms, 0), T = c.map(m => m.torque / car.nm); let e = 0;
     e += 3 * (c[2].torque / car.nm - 1) ** 2 + 3 * (c[4].torque / Tp - 1) ** 2;
-    [0, 1, 3].forEach(i => { e += Math.max(0, T[i] - 1.005) ** 2 * 2; }); e += Math.max(0, 0.62 - T[0]) ** 2 * 0.6 + Math.max(0, 0.78 - T[1]) ** 2 * 0.6;
+    [0, 1, 3].forEach(i => { e += Math.max(0, T[i] - 1.005) ** 2 * 2; }); e += Math.max(0, low - T[0]) ** 2 * pull + Math.max(0, low + 0.16 - T[1]) ** 2 * pull;
     if (red > car.psAt * 1.03) e += Math.max(0, c[5].power / (car.ps * PS) - 1) ** 2;
     [[x[0], 0.75, 1.35], [x[1], -0.25, 0.3], [x[2], 0.5, 1.7], [x[3], 0.7, 1.4]].forEach(([v, a, b]) => { e += (Math.max(0, a - v) + Math.max(0, v - b)) ** 2 * 0.15; });
     return e;
   };
-  const a = neldermead(cost, [clean.headFlow, 0, 1, clean.friction], [0.12, 0.1, 0.25, 0.15], 42), fix = map(a.x);
+  let a = neldermead(cost, [clean.headFlow, 0, 1, clean.friction], [0.12, 0.1, 0.25, 0.15], 42);
+  for (const x of [[0.72, -0.2, 1.4, 1.3], [1.25, 0.2, 0.75, 1.15]]) if (a.v > 0.003) { const o = neldermead(cost, x, [0.12, 0.1, 0.25, 0.15], 42); if (o.v < a.v) a = o; }      // stuck: start again from a slow engine, then from a lively one
+  const fix = map(a.x);
   // last touch at full quality: friction moves the whole curve, head flow its upper end
   for (let k = 0; k < 3; k++) {
     const [t, p] = curve(fine, car, fix, [car.nmAt, car.psAt], 1), et = 1 - t.torque / car.nm, ep = 1 - p.torque / Tp, m = (et + ep) / 2, d = ep - et; if (Math.abs(et) < 0.006 && Math.abs(ep) < 0.006) break;

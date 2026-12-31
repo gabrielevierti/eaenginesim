@@ -12,11 +12,16 @@ It is also an engine for car games: the game says what the car is doing, EAEngin
 
 ## Real cars
 
-264 of them. Supercars: Ferrari 812 Superfast, 12Cilindri, F40 and LaFerrari, Porsche 911 GT3 RS and Carrera GT, Lamborghini Miura, Aventador SVJ and Temerario, McLaren F1, Koenigsegg Jesko, Bugatti. Classics: Alfa Giulia GTA, Lancia Stratos, Jaguar E-Type, Mercedes 300 SL. The everyday cars of the big makers, diesels and hybrids included. And racing cars: Ferrari F2004, McLaren MP4/4, Porsche 917 and 962, Audi Sport Quattro S1.
+604 of them, from 90 makes and from 1908 to 2026. Search them by name, make, year or kind of engine.
 
-Bore, stroke, compression, rev limit, power and torque are the published figures. The numbers makers do not publish are found by a calibration program (`tools/fit-cars.mjs`) that runs each engine on the dyno until it gives the declared power and torque. On average it ends up within 0.6% of the power and 0.9% of the torque; the worst car is 4.4% off. Between those two points the curve is EAEngineSim's own.
+- **Supercars**: Ferrari Monza SP2, 812 Superfast and Competizione, Daytona SP3, F40, LaFerrari and F80, Porsche 911 GT3 RS and Carrera GT, Lamborghini Miura, Aventador SVJ and Temerario, McLaren F1, GMA T.50, Aston Martin Valkyrie, Koenigsegg, Pagani, the V16 of the Bugatti Tourbillon.
+- **Everyday cars**: small petrol engines, diesels and hybrids of the big makers, pick-ups, vans, and two trucks.
+- **Classics**: Alfa Giulia GTA, Lancia Stratos, Jaguar E-Type, Mercedes 300 SL, the Italian small cars, the American V8s of the sixties, the Japanese turbos of the nineties, up to the Ford Model T.
+- **Racing cars**: Formula 1 from the Alfa 159 to the V6 of the Mercedes W11, Le Mans, Group B, DTM, WRC, Can-Am, NASCAR.
 
-The figures of 28 cars were compared with public sources (the list is `CHECKED` in `docs/js/cars.js`). The others were written from memory: if you find a mistake, open an issue or change the line. Layouts are simplified in three cases: the Bugatti W16 is a V16, the Bentley W12 a V12, the narrow VR6 of the Golf R32 and Corrado an inline six.
+Bore, stroke, compression, rev limit, power and torque are the published figures. The numbers makers do not publish are found by a calibration program (`tools/fit-cars.mjs`) that runs each engine on the dyno until it gives the declared power and torque. On average it ends up within 0.7% of the power and 1% of the torque; the worst car is 4.9% off. Between those two points the curve is EAEngineSim's own.
+
+The figures of 46 cars were compared with public sources (the list is `CHECKED` in `docs/js/cars.js`). The others were written from memory: if you find a mistake, open an issue or change the line. A few are estimates, because nobody published them: bore and stroke of the Bugatti Tourbillon and of the Aston Martin Valkyrie, and the engines of the Formula 1 cars from 1992 on. Layouts are simplified in four cases: the Bugatti W16 is a V16, the Bentley W12 a V12, the narrow VR6 of the Golf R32 and Corrado an inline six, the narrow V4 of the Lancia Fulvia an inline four. Rotary cars such as the Mazda RX-7 are missing, because EAEngineSim has no rotary engine yet.
 
 ![The list of cars](media/cars.png)
 
@@ -60,7 +65,7 @@ Brake and gas are two equal pedals: the higher you press, the more you ask. Use 
 - Rev limiter: gentle (closes the air and holds the revs), fast beat or hard bangs, at the rhythm you like. In the catalogue it changes from car to car.
 - Cylinders: single-zone thermodynamics, heat loss (Woschni), burn (Wiebe), knock (Livengood-Wu with the Douaud-Eyzat delay), auto-ignition for diesel, differences from one cycle to the next.
 - Pipes: one-dimensional compressible flow (Euler equations, MUSCL-Hancock with an HLL flux). Header and runner lengths really tune the engine, and really change the sound.
-- Turbochargers with shaft inertia, wastegate, blow-off valve and surge; roots and centrifugal superchargers. Each has its own voice, on its own channel. A turbo is air, not a whistle: a breath that swells while the pressure builds and then stays under the engine, and the "stu" of the valve when you lift, bright at first and lower as the pipes empty. Without a valve it flutters. A roots blower whines with the revs. How loud they are is a choice.
+- Turbochargers with shaft inertia, wastegate, blow-off valve and surge; superchargers with rotors or with an impeller. Each has its own voice, on its own channel. A turbo is air before it is a note: a breath that swells while the pressure builds, with the wheel climbing inside it, and when you lift a "stu", because the air turns back through the wheel for an instant before the valve lets it go. The old turbos that had no valve flutter: stu-tu-tu, lower and slower as the wheel stops. Superchargers come in five kinds: three lobes rasp, four twisted ones sing, a twin screw screams, a spiral hums, an impeller whistles; the whine drops as soon as you lift, when the bypass opens. How loud they are is a choice.
 - Control unit: idle control, knock retard, limiter, overrun fuel cut, pops from unburnt mixture in a hot exhaust.
 
 The curves are believable, not certified. A 1.6 litre petrol engine made with the default choices gives about 150 hp, 14 bar of mean effective pressure and 230 to 250 g/kWh. Use EAEngineSim to learn and to have fun, not to design a real engine.
@@ -92,7 +97,7 @@ The Road tab of the page is exactly this loop, with the numbers that go back and
 
 ![The 911 GT3 RS on the road: conditions on the left, the engine's answer on the right](media/road.png)
 
-The 264 cars are built in. For an engine of your own the data sheet is enough: `eaes_load_spec()` finds the rest.
+The 604 cars are built in. For an engine of your own the data sheet is enough: `eaes_load_spec()` finds the rest.
 
 One file to compile, no dependencies, three quality levels, from 4 to 40 engines on one core of a 2.6 GHz server. If you prefer recordings, the Sound tab exports WAV loops. Everything is in [SDK.md](SDK.md).
 

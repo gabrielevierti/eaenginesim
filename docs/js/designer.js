@@ -67,7 +67,7 @@ export function design(s) {
     tailLen: r(clamp(300 * Math.cbrt(s.cc / 2000), 120, 500) * (open ? 0.8 : 1) * pl3, 10), pipeGap: s.place === 'rear' ? 0.12 : 0.4, edge: 1, tailDia: r(pipe * (quiet ? 0.86 : 0.98), 0.5), tailTaper: open && c > 0.6 ? 1.25 : 1,
     forced: s.air === 'turbo' ? 1 : s.air === 'super' ? 2 : 0, boost: r(b || 0.8, 0.05),
     boostTop: 0, boostFrom: 0.55, compDia: r(clamp(10.7 * Math.sqrt(flow), 26, 110), 0.5), turbArea: r(clamp(flow * 0.13, 0.4, 40), 0.1), turboJ: r(clamp(2.8 * Math.pow(10.7 * Math.sqrt(flow) / 54, 4.5), 0.1, 90), 0.05), icEff: 0.75,
-    scRatio: 2.36, scDisp: r(s.cc / 1000 * 0.246 * (1 + b), 0.01), bov: s.exhaust === 'open' ? 2 : 1, turboVol: 1, antilag: 0,
+    scRatio: 2.36, scDisp: r(s.cc / 1000 * 0.246 * (1 + b), 0.01), scKind: 1, bov: s.exhaust === 'open' ? 2 : 1, turboVol: 1, antilag: 0,
     fuel: { petrol: 0, e85: 1, diesel: 2, methanol: 3 }[s.fuel] ?? 0, ron: c > 0.75 ? 102 : c > 0.3 ? 98 : 95,
     lamIdle: 1, lamPart: 1, lamFull: turbo ? 0.84 : 0.88,
     ignAuto: 1, ca50: 8, advLow: 12, advMid: 28, advHigh: 34, advVac: 10, burnRate: h2 ? 1.08 : r(1 - 0.06 * c, 0.01), cyclic: 1, spread: 1,

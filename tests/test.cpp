@@ -84,8 +84,8 @@ static void nonsense() {
 static void boost() {
   // the channel of turbo and supercharger: nothing on an engine that breathes by itself. A supercharger whines at work; a turbo stays well
   // below the engine while it pushes, and is heard when the foot comes off the pedal and the valve lets the pressure go
-  const char* id[] = {"ferrari-812-superfast", "bmw-330i", "bmw-320d", "dodge-challenger-hellcat"}; float work[4], lift[4];
-  for (int k = 0; k < 4; k++) {
+  const char* id[] = {"ferrari-812-superfast", "bmw-330i", "bmw-320d", "dodge-challenger-hellcat", "nissan-skyline-gt-r-r34", "bmw-2002-turbo"}; float work[6], lift[6];
+  for (int k = 0; k < 6; k++) {
     eaes_engine* e = eaes_create(48000, EAES_HIGH); eaes_load_car(e, id[k]); eaes_start_running(e, 3500); eaes_set_throttle(e, 1); eaes_set_rpm(e, 3500); std::vector<float> s(480 * EAES_SOURCES); float* o[EAES_SOURCES]; for (int i = 0; i < EAES_SOURCES; i++) o[i] = &s[480 * i];
     auto hear = [&](int from, int to) { double a = 0, b = 0; for (int i = 0; i < to; i++) { eaes_render_stems(e, o, 480); if (i >= from) for (int j = 0; j < 480; j++) { const float x = o[0][j] + o[1][j] + o[2][j]; a += x * x; b += o[EAES_BOOST][j] * o[EAES_BOOST][j]; } } return (float)std::sqrt(b / a); };
     work[k] = hear(200, 300); eaes_set_throttle(e, 0); lift[k] = hear(4, 30); eaes_destroy(e);
@@ -93,6 +93,24 @@ static void boost() {
   printf("       boost against engine, at work and lifting off: %.3f %.3f without, %.3f %.3f petrol turbo, %.3f %.3f diesel turbo, %.3f %.3f supercharger\n", work[0], lift[0], work[1], lift[1], work[2], lift[2], work[3], lift[3]);
   check(work[0] == 0 && lift[0] == 0, "an engine that breathes by itself has no turbo to hear"); check(work[3] > 0.05f && work[3] < 0.7f, "a supercharger is heard at work");
   check(work[1] > 0.005f && work[1] < 0.15f && lift[1] > 0.12f && lift[1] > 4 * work[1], "a turbo stays under the engine and is heard at the valve"); check(work[2] > 0.002f && work[2] < 0.1f && lift[2] < 0.25f, "the turbo of a diesel never covers the diesel");
+  check(lift[3] < 0.5f * work[3], "the whine of a supercharger falls when the bypass opens"); check(lift[4] > 0.05f && lift[5] > 0.05f, "one throttle for each cylinder has a valve too, and an old turbo without a valve flutters");
+}
+
+static void limiter() {
+  // On the limiter nothing may stand out above 5 kHz that is not there at full throttle just below it: plates that shut in front of open trumpets used to
+  // buzz, turbos used to hiss, and peaks that came too fast lost their top. Louder by 3 dB at most.
+  const char* id[] = {"bmw-z3-m-coupe", "mclaren-f1", "ferrari-f50", "bmw-118i", "peugeot-205-gti", "ford-gt-2005", "bmw-320d"}; bool fine = true; printf("       above 5 kHz, limiter against full throttle:");
+  for (const char* c : id) {
+    eaes_engine* e = eaes_create(48000, EAES_HIGH); eaes_load_car(e, c); eaes_state st; eaes_start_running(e, 3000); eaes_get_state(e, &st); const float red = eaes_get_param(e, "redline"); std::vector<float> b(480); float lp[4] = {0, 0, 0, 0};
+    auto high = [&](int from, int to) { double sum = 0; for (int i = 0; i < to; i++) { eaes_render(e, b.data(), 480, 1); for (float x : b) { for (float& l : lp) { l += (x - l) * 0.48f; x -= l; } if (i >= from) sum += x * x; } } return std::sqrt(sum / ((to - from) * 480)); };
+    eaes_set_throttle(e, 1); eaes_set_rpm(e, red * 0.97f); const double full = high(200, 300); eaes_set_load(e, 0, 0); const double cut = high(120, 260); eaes_get_state(e, &st); const double dB = 20 * std::log10(cut / full);
+    printf(" %s %.1f", c, dB); if (!(dB < 3) || st.rpm < red * 0.9f) fine = false; eaes_destroy(e);
+  }
+  for (const char* c : {"dodge-challenger-hellcat", "mini-cooper-s-r53", "caterham-seven-620r"}) {      // nor may the whine of a supercharger stand out there
+    eaes_engine* e = eaes_create(48000, EAES_HIGH); eaes_load_car(e, c); eaes_start_running(e, 3000); eaes_set_throttle(e, 1); std::vector<float> s(480 * EAES_SOURCES); float* o[EAES_SOURCES]; for (int i = 0; i < EAES_SOURCES; i++) o[i] = &s[480 * i]; double a = 0, b = 0;
+    for (int i = 0; i < 400; i++) { eaes_render_stems(e, o, 480); if (i > 200) for (int j = 0; j < 480; j++) { const float x = o[0][j] + o[1][j] + o[2][j]; a += x * x; b += o[EAES_BOOST][j] * o[EAES_BOOST][j]; } } if (!(std::sqrt(b / a) < 0.25)) fine = false; eaes_destroy(e);
+  }
+  printf(" dB\n"); check(fine, "the limiter does not buzz, hiss or tick");
 }
 
 static void specs() {
@@ -113,4 +131,4 @@ static void threads() {
   go = false; audio.join(); eaes_destroy(e); check(fine, "game and audio on two threads");
 }
 
-int main(int n, char** a) { if (n > 1 && std::string(a[1]) == "boost") { boost(); return wrong; } cars(); loop(); gearbox(); nonsense(); boost(); specs(); threads(); if (wrong) printf("%d things went wrong\n%s", wrong, failed.c_str()); else printf("all good\n"); return wrong; }
+int main(int n, char** a) { if (n > 1 && std::string(a[1]) == "boost") { boost(); limiter(); return wrong; } cars(); loop(); gearbox(); nonsense(); boost(); limiter(); specs(); threads(); if (wrong) printf("%d things went wrong\n%s", wrong, failed.c_str()); else printf("all good\n"); return wrong; }

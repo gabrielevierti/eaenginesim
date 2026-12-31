@@ -2,7 +2,7 @@
 // where worklets are not allowed, by a script processor on the main thread.
 import { Sim } from './sim.js';
 
-const now = () => (globalThis.performance ? performance.now() : Date.now()), CELL = [32, 62, 95], SAVE = [1, 3, 6], LOUD = 0.56, AIR = 0.35, KNEE = 2.6;
+const now = () => (globalThis.performance ? performance.now() : Date.now()), CELL = [32, 62, 95], SAVE = [1, 3, 6], LOUD = 0.56, AIR = 0.35, KNEE = 2.6, AHEAD = 64;
 const clip = x => Math.max(-1, Math.min(1, x));
 
 export class EngineHost {
@@ -12,6 +12,7 @@ export class EngineHost {
     this.mix = { ex: 1, in: 0.7, me: 0.45, bo: 1 }; this.speed = 1; this.level = 1; this.fade = 0; this.ready = false; this.pending = null;
     this.buf = [0, 1, 2, 3, 4].map(() => new Float32Array(4096)); this.w = 0; this.rd = 0;     // ring of simulated samples
     this.tTele = 0; this.tWave = 0; this.busy = 0; this.rec = null; this.quality = 0; this.div = 1; this.wantQ = -1; this.load = 0; this.cost = 0;
+    this.late = [0, 1, 2, 3, 4].map(() => new Float32Array(AHEAD)); this.gains = new Float64Array(AHEAD); this.gSum = 0; this.at = 0;
     this.lp = [0, 0, 0, 0, 0]; this.shelf = 1 - Math.exp(-2 * Math.PI * 900 / sampleRate); this.up = 43 / sampleRate; this.dn = 1.3 / sampleRate; this.peak = 1; this.best = 1; this.forget = Math.exp(-0.4 / sampleRate); this.rel = Math.exp(-5 / sampleRate); this.auto = 0;
   }
   message(m) {
@@ -65,7 +66,8 @@ export class EngineHost {
       l += (l - lp[0]) * AIR; r += (r - lp[1]) * AIR; q += (q - lp[2]) * AIR; m += (m - lp[3]) * AIR; u += (u - lp[4]) * AIR;
       // slow automatic gain: a race engine is a hundred times louder than one at idle, headphones are not. It knows how loud this
       // engine can get, and keeps half of the real difference between idle, lifting off and full throttle.
-      // The peak follower keeps the loudest moments just below full scale, so nothing gets clipped at high revs.
+      // The peak follower keeps the loudest moments just below full scale, so nothing gets clipped at high revs. It sees every peak a
+      // millisecond before it goes out and slides down to it: a gain that falls in a single sample cuts the top off the wave, and that is a tick.
       const x = Math.max(Math.abs(l + q + m + u), Math.abs(r + q + m + u)) + 0.02;
       if (!(x < 1e7)) { lp.fill(0); this.level = this.peak = 1; ex[0][i] = ex[1][i] = inn[i] = me[i] = bo[i] = 0; continue; }
       this.level += (x - this.level) * (x > this.level ? this.up : this.dn);
@@ -74,8 +76,9 @@ export class EngineHost {
       this.peak = xr > this.peak ? xr : this.peak * this.rel;
       if (!(i & 15)) { this.best = Math.max(this.best * this.forget, this.level); this.auto = LOUD / Math.sqrt(this.level * this.best); }
       this.fade += (fadeTo - this.fade) * fk;
-      const g = Math.min(this.auto, 0.86 / this.peak) * this.fade * round;
-      ex[0][i] = l * g; ex[1][i] = r * g; inn[i] = q * g; me[i] = m * g; bo[i] = u * g;
+      const want = Math.min(this.auto, 0.86 / this.peak), z = this.at, [d0, d1, d2, d3, d4] = this.late; this.gSum += want - this.gains[z]; this.gains[z] = want;
+      d0[z] = l * round; d1[z] = r * round; d2[z] = q * round; d3[z] = m * round; d4[z] = u * round; const o = this.at = (z + 1) % AHEAD, g = this.gSum / AHEAD * this.fade;
+      ex[0][i] = d0[o] * g; ex[1][i] = d1[o] * g; inn[i] = d2[o] * g; me[i] = d3[o] * g; bo[i] = d4[o] * g;
       if (R) { R[2 * i] = clip(ex[0][i] + inn[i] + me[i] + bo[i]); R[2 * i + 1] = clip(ex[1][i] + inn[i] + me[i] + bo[i]); }
     }
     if (R) this.rec.push(R);

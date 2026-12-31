@@ -7,6 +7,6 @@ CARS.forEach((c, k) => {
   const s = toSpec({ simple: c.simple, over: {} }), ix = [], vs = [];
   for (const n in s.params) { const i = sim.names[n]; if (i !== undefined && Math.abs(s.params[n] - def[i]) > 1e-6 * Math.abs(def[i])) { ix.push(i); vs.push(f(s.params[n])); } }
   out += `static const float cy${k}[] = {${s.cyl.flatMap(q => [q.bank, q.fire, q.line, q.group]).map(f).join(',')}};\nstatic const unsigned char ix${k}[] = {${ix.join(',')}};\nstatic const float va${k}[] = {${vs.join(',')}};\n`;
-  table += `  {"${c.id}", "${c.brand} ${c.model}", ${s.cyl.length}, cy${k}, ${ix.length}, ix${k}, va${k}},\n`;
+  table += `  {"${c.id}", ${JSON.stringify(`${c.brand} ${c.model}`)}, ${s.cyl.length}, cy${k}, ${ix.length}, ix${k}, va${k}},\n`;
 });
 writeFileSync(new URL('../core/cars.inc', import.meta.url), `#if !defined(__wasm__)\n${out}static const CarData CARS[] = {\n${table}};\nenum { CAR_COUNT = ${CARS.length} };\n#endif\n`); console.log(CARS.length, 'cars');
