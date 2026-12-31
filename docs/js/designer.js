@@ -113,8 +113,8 @@ export function pipeWork(p, at, cc) {
 }
 
 // The voice of an electric car: the one it came with, or another
-export const HUMS = [0, 1, 2, 3, 4, 5];      // 4 needs the pistons, pipes and turbo of a real engine: only the cars that come with one have it
-export const humWork = (p, k) => k === 4 && !(p.evRed > 0) ? p : ({ ...p, evSound: k, evAmt: k ? Math.max(p.evAmt, 1) : 0, evWhine: k === 5 ? 0.7 : k === 4 ? 0.3 : k ? Math.min(p.evWhine, 0.7) : Math.max(p.evWhine, 0.9), loud: k ? 0.85 : p.loud });
+export const HUMS = [0, 1, 2, 3, 6, 7, 8, 9, 4, 5];      // 4 needs the pistons, pipes and turbo of a real engine: only the cars that come with one have it
+export const humWork = (p, k) => k === 4 && !(p.evRed > 0) ? p : ({ ...p, evSound: k, evAmt: k ? Math.max(p.evAmt, 1) : 0, evWhine: k === 5 ? 2.2 : k === 4 ? 0.3 : k ? Math.min(p.evWhine, 1.2) : Math.max(p.evWhine, 0.9), loud: k ? 0.85 : p.loud });
 
 // simple choices + manual changes -> what the core needs
 export function toSpec(state) {

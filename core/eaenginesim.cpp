@@ -238,7 +238,7 @@ float snap[SNB][SNC]; int snapBin, snapCells, blind;      // blind 1: nobody is 
 Bp bpm[6];
 // diesel: the modes of the metal, the contacts of one cycle, what is still ringing
 enum { DM = 10, DC = 80 };
-Bp dMode[DM]; float dAt[DC], dHow[DC], dWhere[DC], dBus[2], dHit[2], dRing, dTick, dSpan, dGap, dJit, dPush; int dN, dK;
+Bp dMode[DM]; float dAt[DC], dHow[DC], dWhere[DC], dBus[2], dHit[2], dRing, dTick, dSpan, dGap, dJit, dPush, dBeat, dBlow; int dN, dK;
 float tame, dSoft, tick, clat, blockLp, blockHp, prevSeat[MAXCYL * 2], exNz[2], exN2[2], inLp, inNz, bovJet, bovPk, dpSum;
 float exFar[128]; unsigned farAt, farN; float farG;
 Grain grain[3]; float rough, grStep, grOut[MAXCYL], grLate[MAXCYL]; Bp grMid[2]; Svf shellNz[2]; float grMidK, grNz, shellK, shellF, shellT, shellP, shellE[2], shellL[2], shellQ[2], shellA[2], shellB[2];                         // one per exhaust line, one for the intake
@@ -807,6 +807,10 @@ void boostStep(int l, float rampJ) {
 // What makes a diesel is not one knock per cylinder. Injectors, pump, valves, pistons and timing gears hit one another dozens of
 // times in every cycle, always in the same order and never twice alike; the knocks of combustion stand only a little above them,
 // and the block answers with all its weight. In recordings the quietest moment is still half as loud as the average.
+#ifndef D_BEAT
+#define D_BEAT 0.65f
+#define D_NEAR 0.72f
+#endif
 void dieselBuild() {
   static const float f[DM] = {92, 165, 290, 520, 780, 1150, 1600, 2250, 3200, 4600}, q[DM] = {2.4f, 2.2f, 1.9f, 2.4f, 3.0f, 3.6f, 4.2f, 4.6f, 4.8f, 4.8f};
   const float size = f_clamp(1.12f - 0.012f * ncyl * PV(bore) / 82, 0.8f, 1.15f);
@@ -814,23 +818,27 @@ void dieselBuild() {
   Rng r; r.s = 977u + (unsigned)(ncyl * 131) + (unsigned)(PV(bore) * 7) + (unsigned)(PV(stroke) * 11);      // the same engine always has the same rattle
   dN = (int)f_min(12.0f * ncyl, (float)DC); const float gap = 720.0f / dN; dGap = 0.6f * gap; dJit = dPush = 0;
   for (int i = 0; i < dN; i++) { dAt[i] = (i + 0.15f + 0.7f * r.uni()) * gap; const float u = r.uni(); dHow[i] = 0.25f + 0.75f * u * u; dWhere[i] = r.uni(); }
-  dK = 0; dBus[0] = dBus[1] = dHit[0] = dHit[1] = dRing = dTick = dSpan = 0;
+  dK = 0; dBus[0] = dBus[1] = dHit[0] = dHit[1] = dBeat = dBlow = dRing = dTick = dSpan = 0;
 }
 float dieselVoice(float th, float push) {
   const float rr = omega * 9.5493f / 1000;
+  // Recordings of eight diesels at idle, cars and lorries, agree: one hears a broad blow for every cylinder, ten thousandths of a second long and nearly always the same, full
+  // between 200 and 1000 Hz and dull above 2 kHz. The small rattle only leans on those blows. When the engine picks up speed the blows run together and the rattle takes over.
+  const float lull = f_step(1.9f, 1.05f, rr);
   if (th < dSpan - 360) dK = 0; dSpan = th;
   while (dK < dN && th >= dAt[dK] + dJit) {
-    const float g = dHow[dK] * (0.55f + 0.9f * rng.uni()) * (0.42f + 0.46f * rr), w = dWhere[dK]; dJit = (rng.uni() - 0.5f) * dGap; dBus[0] += g * w; dBus[1] += g * (1 - w); if (w > 0.6f) dTick += g * 0.5f; dK++;
+    const float even = 0.6f * lull, g = dHow[dK] * (0.55f + 0.45f * even + 0.9f * (1 - even) * rng.uni()) * (0.42f + 0.46f * rr) * (1 - lull * (0.72f - 0.42f * f_min(dBeat, 1.0f))), w = dWhere[dK]; dJit = (rng.uni() - 0.5f) * dGap; dBus[0] += g * w; dBus[1] += g * (1 - w); if (w > 0.6f) dTick += g * 0.5f; dK++;
   }
   // combustion: a blow of half a thousandth of a second, on one side of the block or the other
-  const float hit = clat * (1 - 0.6f * tame); clat = 0; if (hit != 0) { const float w = 0.25f + 0.5f * rng.uni(); dHit[0] += hit * w; dHit[1] += hit * (1 - w); }
+  const float hit = clat * (1 - 0.6f * tame); dBlow += clat; clat = 0; { const float len = f_clamp(0.30f * 120 / f_max(rr * 1000 * ncyl, 300), 0.0045f, 0.014f), step = dBlow * f_min(dt * 900, 1.0f); dBlow -= step; dBeat += step - dBeat * f_min(dt / len, 0.5f); } if (hit != 0) { const float w = 0.25f + 0.5f * rng.uni(); const float h = hit * (1 - 0.55f * lull); dHit[0] += h * w; dHit[1] += h * (1 - w); }
   const float a = f_abs(dBus[0]) + f_abs(dBus[1]) + 2.2f * (dHit[0] + dHit[1]); dRing += (a - dRing) * f_min(dt * (a > dRing ? 2500 : 75), 1.0f);      // the bonnet, the road and the walls keep it alive for a moment
-  const float x0 = dBus[0] + 2.1f * dHit[0] + noise() * nzS * dRing * 0.30f, x1 = dBus[1] + 2.1f * dHit[1] + noise() * nzS * dRing * 0.30f, x2 = x0 + dTick * noise();
-  dBus[0] -= dBus[0] * f_min(dt * 7000, 0.9f); dBus[1] -= dBus[1] * f_min(dt * 7000, 0.9f); dHit[0] -= dHit[0] * f_min(dt * 3200, 0.9f); dHit[1] -= dHit[1] * f_min(dt * 3200, 0.9f); dTick -= dTick * f_min(dt * 5000, 0.9f);
+  const float puff = noise() * nzS * (dBeat + 0.16f) * lull * D_BEAT;
+  const float x0 = puff + dBus[0] + 2.1f * dHit[0] + noise() * nzS * dRing * 0.30f, x1 = puff + dBus[1] + 2.1f * dHit[1] + noise() * nzS * dRing * 0.30f, x2 = x0 + dTick * noise();
+  { const float kb = f_min(dt * (7000 - 4200 * lull), 0.9f), kh = f_min(dt * (3200 - 1500 * lull), 0.9f); dBus[0] -= dBus[0] * kb; dBus[1] -= dBus[1] * kb; dHit[0] -= dHit[0] * kh; dHit[1] -= dHit[1] * kh; } dTick -= dTick * f_min(dt * 5000, 0.9f);
   // the block: slow modes moved by the pressure itself, quick ones by the blows
   dPush += (push - dPush) * f_min(dt * TAU * 700, 1.0f); push = dPush;
-  float y = (dMode[0].run(push) * 1.0f + dMode[1].run(push) * 1.8f + dMode[2].run(push) * 1.9f) * 3.2f * (1 + 1.7f * f_clamp(1.7f - rr, 0, 1));      // at idle the engine shakes on its mounts
-  static const float g[DM] = {0, 0, 0, 1.7f, 1.45f, 1.1f, 0.85f, 0.42f, 0.24f, 0.15f}; const float idle = 1 + 0.25f * f_clamp(1.6f - rr, 0, 0.8f); for (int i = 3; i < DM; i++) y += dMode[i].run((i > 7 ? x2 : i & 1 ? x0 : x1) + (i < 5 ? push * 0.22f : 0.0f)) * g[i] * (i > 5 ? 9 * idle : 9);
+  const float deep = (puff + (dHit[0] + dHit[1]) * lull * 0.5f) * 2.6f; float y = (dMode[0].run(push) * 1.0f + dMode[1].run(push + deep) * 1.8f + dMode[2].run(push + deep) * 1.9f) * 3.2f * (1 + 1.7f * f_clamp(1.7f - rr, 0, 1));      // at idle the engine shakes on its mounts
+  static const float g[DM] = {0, 0, 0, 1.7f, 1.45f, 1.1f, 0.85f, 0.42f, 0.24f, 0.15f}; static const float dull[DM] = {1, 1, 1, 1.6f, 1.4f, 1.1f, 0.75f, 0.48f, 0.28f, 0.16f}; for (int i = 3; i < DM; i++) y += (1 + lull * (dull[i] - 1)) * dMode[i].run((i > 7 ? x2 : i & 1 ? x0 : x1) + (i < 5 ? push * 0.22f : 0.0f)) * g[i] * 9;
   return y;
 }
 
@@ -1041,10 +1049,10 @@ float calm(int k, float x) { limLp[k] += (x - limLp[k]) * limK; return x - (x - 
 // Published recordings made inside real cars (Swart, Bekker and Bienert, Data in Brief 21, 2018) show what an electric car sounds like: a wide rush, deepest and strongest
 // below a kilohertz, that grows with speed, and a few thin lines tied to the motor that stand only a little above it and swell when they meet a note of the bodywork.
 // So there are three layers. Road and wind (evRoad), kept on the intake channel: a game that has its own leaves that channel out. The machine: the teeth of both reduction
-// stages, the pull of the magnets, the inverter. And what the maker adds through loudspeakers (evSound): 0 none, 1 the drive's own low orders made louder, 2 an airy chord,
-// 3 a turbine, 4 a real combustion engine, simulated here like any other and turned by the speed of the car, 5 straight-cut gears that howl.
+// stages, the pull of the magnets, the inverter. And what the maker adds through loudspeakers (evSound): 0 none, 1 a reactor on the drive's own low orders, 2 a choir,
+// 3 a turbine, 6 a hovering throb, 7 a warp drive, 8 an endless climb, 9 a pulsing drive, 4 a real combustion engine, simulated here like any other and turned by the speed of the car, 5 straight-cut gears that howl.
 enum { EVO = 13, EVM = 9 };
-float evPh[2][EVO], evAm[2][EVO], evT, evL, evSh[2], evV[8], evVa[8], evNl[4], evBed[5], evSlow[3], evRat, evW1, evRev, evIce, evMute, evFade, evKick, evBuf[MAXN], evRd[MAXN], evPw[3], evG[2][EVO], evFr[2][EVO], evVf[8], evVg[8]; Svf evB[5], evSoft[4]; int evGear, evCnt, evRun; double evTurn;
+float evPh[2][EVO], evAm[2][EVO], evT, evL, evSh[2], evV[8], evVa[8], evNl[4], evBed[5], evSlow[3], evRat, evW1, evRev, evIce, evMute, evFade, evKick, evThr, evShep, evBuf[MAXN], evRd[MAXN], evPw[3], evG[2][EVO], evFr[2][EVO], evVf[8], evVg[8]; Svf evB[5], evSoft[5]; int evGear, evCnt, evRun; double evTurn;
 int runElectric(int frames) {
   if (frames > MAXN) frames = MAXN;
   const int mode = (int)(PV(mode) + 0.5f), on = PV(ignition) > 0.5f, kind = (int)(PV(evSound) + 0.5f), real = kind == 4 && PV(evRed) > 500; const float top = PV(redline) * 0.1047198f, most = f_max(PV(evNm), 1), kw = f_max(PV(evKw), 1) * 1000, J = f_max(PV(inertia), 0.01f);
@@ -1055,6 +1063,9 @@ int runElectric(int frames) {
   // order, loudness, shaft whose turn makes it swell. Teeth of the first pair with a line on each side, teeth of the second pair, the magnets against the slots
   const float ord[EVO] = {z, pp, z + 1, 2 * z, m2, 2 * m2, 3 * m2, 6 * pp, 6 * pp - 1, 12 * pp, 2 * pp, 1, 2}, amp[EVO] = {some(0.2f, 0.9f), some(0.7f, 1.5f), some(0.04f, 0.3f), some(0.04f, 0.4f), some(0.35f, 1.35f), some(0.08f, 0.8f), some(0.02f, 0.3f), some(0.12f, 1.3f), some(0.02f, 0.2f), some(0.05f, 0.7f), some(0.6f, 1.5f), some(0.2f, 0.5f), some(0.25f, 0.8f)};
   const float bedF = some(240, 460), bedG = some(0.5f, 1.7f), deep = some(0.55f, 1.35f), body = some(0.8f, 1.3f);
+  // how well the cabin is wrapped: thick glass and foam let through little of motor and road, and only the low part. A small cheap car lets in everything
+  const float hush = f_clamp(PV(evHush), 0, 1), pass = 1.45f - 0.8f * hush;
+  static const float IV[6] = {1.4983f, 1.3348f, 1.2599f, 1.7818f, 1.1892f, 1.6818f}, MR[4] = {1.414f, 0.707f, 1.189f, 0.5f}; const int pick = (int)(PV(evSeed) + 0.5f); const float iv = IV[pick % 6], mr = MR[pick / 6 % 4], beatR = 0.8f + 0.1f * (pick % 5);
   float (&G)[2][EVO] = evG, (&fr)[2][EVO] = evFr, (&vf)[8] = evVf, (&vg)[8] = evVg; const int nm = two > 1.01f ? 2 : 1;
   for (int f = 0; f < frames; f++) {
     const float want = PV(driveW), wn = 160; if (mode == 4) { drvA += dt * (wn * wn * (want - drvW) - 1.7f * wn * drvA); drvW += dt * drvA; }
@@ -1081,37 +1092,55 @@ int runElectric(int frames) {
     }
     evSh[0] = wrap(evSh[0] + omega * dt); evSh[1] = wrap(evSh[1] + omega * m2 / (2.7f * z) * 1.3f * dt); const float b1 = f_sinq(evSh[0]), b2 = f_sinq(evSh[1]); float s = 0;
     for (int m = 0; m < nm; m++) for (int k = 0; k < EVO; k++) {
-      if (G[m][k] == 0) continue; float& p = evPh[m][k]; p += TAU * fr[m][k] * dt; while (p > PI) p -= TAU; float t = f_sinq(p); if (howl > 0 && k < 6) t = 0.85f * t + 0.25f * f_sinq(wrap(2 * p)) + 0.08f * f_sinq(wrap(3 * p));
+      if (G[m][k] == 0) continue; float& p = evPh[m][k]; p += TAU * fr[m][k] * dt; while (p > TAU) p -= TAU; float t = f_sinq(p); if (howl > 0 && k < 6) t = 0.85f * t + 0.25f * f_sinq(wrap(2 * p)) + 0.08f * f_sinq(wrap(3 * p));
       s += t * G[m][k] * (1 + 0.22f * (k >= 4 && k <= 6 ? b2 : b1));
     }
-    const float push = (0.20f + 0.80f * evL) * f_clamp(hz / 6, 0, 1); s *= push * 0.046f * (1 + 0.8f * howl);
+    const float push = (0.20f + 0.80f * evL) * f_clamp(hz / 6, 0, 1); s *= push * 0.12f * (1 + 0.8f * howl);
     // the drive breathes too: bearings, oil and air, a hiss with the colour of the case; and the inverter, a thin line that hides as soon as the car moves
     evNl[0] += (n - evNl[0]) * f_min(TAU * (350 + 700 * x) * dt, 1.0f); const float hiss = evB[0].bp(evNl[0], f_min(TAU * MF[1] * dt, 0.7f), 0.7f) * 0.8f + evB[1].bp(evNl[0], f_min(TAU * MF[3] * dt, 0.7f), 0.8f) * 0.4f;
     float out = (s + hiss * (0.008f + 0.12f * x + 0.05f * evL * f_clamp(hz / 25, 0, 1))) * whine;
-    { const float hide = on * (0.0001f + 0.0012f * evL) / (1 + hz * 0.03f), fs = PV(evPwm); for (int k = 0; k < 2; k++) { const float fq = fs + (k ? 2 : -2) * pp * hz; if (fq < 0.45f * sr) { evPw[k] += TAU * fq * dt; while (evPw[k] > PI) evPw[k] -= TAU; out += f_sinq(evPw[k]) * hide; } } }
+    { const float hide = on * (0.0001f + 0.0012f * evL) / (1 + hz * 0.03f), fs = PV(evPwm); for (int k = 0; k < 2; k++) { const float fq = fs + (k ? 2 : -2) * pp * hz; if (fq < 0.45f * sr) { evPw[k] += TAU * fq * dt; while (evPw[k] > TAU) evPw[k] -= TAU; out += f_sinq(evPw[k]) * hide; } } }
     // ---- road and wind: measured levels grow about ten decibels from town to motorway, whatever the foot does
     { const float v = f_clamp(x, 0, 1.1f), grow = f_pow(v + 0.0001f, 0.72f) * f_clamp(hz / 4, 0, 1), air = v * v; evBed[0] += (n - evBed[0]) * f_min(TAU * 70 * dt, 1.0f); evBed[1] += (n - evBed[1]) * f_min(TAU * (300 + 180 * v) * dt, 1.0f); evBed[2] += (evBed[1] - evBed[2]) * f_min(TAU * (450 + 350 * v) * dt, 1.0f); evBed[3] += (evBed[0] - evBed[3]) * f_min(TAU * 24 * dt, 1.0f);
       const float hum = evB[2].bp(n, TAU * bedF * dt, 0.33f), cav = evB[3].bp(n, TAU * 212 * body * dt, 0.12f);
-      evRd[f] = ((evBed[0] - evBed[3]) * 11.0f * deep * (1 + 0.25f * evSlow[0]) + hum * 0.8f * bedG * (1 + 0.18f * evSlow[1]) + cav * 0.22f + evBed[2] * (1.0f + 2.4f * air) * (1 + 0.12f * evSlow[2])) * grow * 0.46f * PV(evRoad);
+      evRd[f] = ((evBed[0] - evBed[3]) * 11.0f * deep * (1 + 0.25f * evSlow[0]) + hum * 0.8f * bedG * (1 + 0.18f * evSlow[1]) + cav * 0.22f + evBed[2] * (1.0f + 2.4f * air) * (1 + 0.12f * evSlow[2])) * grow * 0.36f * PV(evRoad);
       // glass, carpets and foam: measured cabins lose twelve decibels every octave above a kilohertz, and more beyond two
-      evRd[f] = evSoft[1].lp(evSoft[0].lp(evRd[f], TAU * 850 * dt, 1.3f), TAU * 1500 * dt, 1.3f); }
+      evRd[f] = evSoft[1].lp(evSoft[0].lp(evRd[f], TAU * 850 * pass * dt, 1.3f), TAU * 1500 * pass * dt, 1.3f) * (1.45f - 1.05f * hush); }
     // ---- the loudspeakers
     float v = 0; const float amt = on ? PV(evAmt) : 0, tone = PV(evTone);
-    if (kind >= 1 && kind <= 3) {
+    if (kind && kind != 4 && kind != 5) {
+      // A ship from a film: always low, always moving, and no two cars alike. Notes climb with speed, open up under load and keep a rest of light while the car rolls
+      const float g = f_clamp(x * 1.1f, 0, 1);
       if (!(evCnt & 31)) {
-        const float g = f_clamp(x * 1.1f, 0, 1), q = 32 * dt; for (int k = 0; k < 8; k++) evVa[k] += (rng.bi() - evVa[k]) * f_min(q * 4, 1.0f);
-        if (kind == 1) { static const float O[8] = {1, 1.5f, 2, 3, 1, 1.5f, 2, 4}, A[8] = {1.0f, 0.55f, 0.85f, 0.42f, 1.0f, 0.5f, 0.7f, 0.30f}; for (int k = 0; k < 8; k++) { const float r = k < 4 ? 1.0f : nm == 2 ? evRat : 1.006f; vf[k] = 24 + hz * O[k] * r * tone; vg[k] = A[k] * (k < 4 || evMute <= 0 ? 1.0f : 0.4f); } }
-        else if (kind == 2) { static const float O[8] = {1, 1.0035f, 1.5f, 1.5047f, 2, 3, 3.009f, 4}, A[8] = {0.8f, 0.8f, 0.5f, 0.5f, 0.45f, 0.26f, 0.24f, 0.12f}; const float b = 74 * f_pow(4.6f, f_pow(g, 0.7f)) * tone; for (int k = 0; k < 8; k++) { vf[k] = b * O[k]; vg[k] = A[k]; } }
-        else { static const float O[8] = {1, 1.007f, 2.01f, 3.4f, 4.17f, 5.43f, 6.79f, 8.21f}, A[8] = {0.9f, 0.7f, 0.5f, 0.32f, 0.30f, 0.20f, 0.14f, 0.09f}; const float b = (46 + 235 * f_pow(g, 0.8f)) * tone; for (int k = 0; k < 8; k++) { vf[k] = b * O[k]; vg[k] = A[k]; } }
-        const float br = (260 + 700 * evL * (0.4f + 0.6f * g)) * (kind == 1 ? 0.75f : 1); for (int k = 0; k < 8; k++) { const float d = vf[k] / br; vg[k] *= f_max(0, 1 + 1.0f * evVa[k]) / (1 + d * d); }
+        const float q = 32 * dt, bend = f_pow(g, 0.75f); for (int k = 0; k < 8; k++) evVa[k] += (rng.bi() - evVa[k]) * f_min(q * 4, 1.0f);
+        auto bank = [&](float b, const float* O, const float* A) { for (int k = 0; k < 8; k++) { vf[k] = b * O[k]; vg[k] = A[k]; } };
+        if (kind == 1) { static const float O[8] = {1, 1.5f, 2, 3, 1, 1.5f, 2, 4}, A[8] = {1.0f, 0.55f, 0.85f, 0.42f, 1.0f, 0.5f, 0.7f, 0.30f}; for (int k = 0; k < 8; k++) { const float r = k < 4 ? 1.0f : nm == 2 ? evRat : 1.006f; vf[k] = 40 + 1.6f * hz * O[k] * r * tone; vg[k] = A[k] * (k < 4 || evMute <= 0 ? 1.0f : 0.4f); } }      // reactor
+        else if (kind == 2) { const float O[8] = {1, 1.0035f, iv, iv * 1.003f, 2, 2 * iv, 3, 4}, A[8] = {0.8f, 0.8f, 0.6f, 0.6f, 0.45f, 0.3f, 0.2f, 0.12f}; bank(104 * f_pow(3.2f, bend) * tone, O, A); }                       // choir
+        else if (kind == 3) { const float O[8] = {1, 1.007f, 2.01f, 3.4f, iv * 2, 5.43f, 6.79f, 0.5f}, A[8] = {0.9f, 0.7f, 0.5f, 0.32f, 0.35f, 0.18f, 0.10f, 0.6f}; bank((82 + 250 * bend) * tone, O, A); }                       // turbine
+        else if (kind == 6) { const float O[8] = {1, 2, 3, 2 * iv, 1.005f, 2.011f, 4, 1.5f}, A[8] = {0.9f, 0.85f, 0.5f, 0.5f, 0.8f, 0.6f, 0.25f, 0.4f}; bank(74 * f_pow(2.0f, bend) * tone, O, A); }                            // hover: a deep throb that beats faster and faster
+        else if (kind == 7) { const float b = 92 * f_pow(3.0f, bend) * tone; vf[0] = b; vf[1] = b * mr; vf[2] = b * 2.008f; vf[3] = b * 0.5f; vf[4] = b * iv; for (int k = 5; k < 8; k++) vf[k] = 0; for (int k = 0; k < 8; k++) vg[k] = 0; }      // warp
+        else if (kind == 8) {                                                                                                                                                                                                       // endless climb: octaves that enter at the bottom and leave at the top
+          evShep += q * (evT < -0.02f * most ? -0.10f : 0.03f + 0.30f * evL + 0.05f * x) * f_clamp(hz / 4, 0, 1);
+          if (evShep >= 1) { evShep -= 1; for (int k = 5; k > 0; k--) evV[k] = evV[k - 1]; } else if (evShep < 0) { evShep += 1; for (int k = 0; k < 5; k++) evV[k] = evV[k + 1]; }
+          const float mid = 1.35f + 0.9f * bend; for (int k = 0; k < 6; k++) { const float o = k + evShep, d = (o - mid) / 1.05f; vf[k] = 52 * tone * f_exp2(o); vg[k] = 1.15f * f_exp(-d * d) * f_step(0, 0.7f, o) * (1 - f_step(5.2f, 6, o)); } vf[6] = 104 * tone * f_pow(2.5f, bend); vf[7] = vf[6] * iv; vg[6] = 0.6f; vg[7] = 0.4f;
+        }
+        else { const float O[8] = {1, 2, 3, 1.008f, 2.017f, iv, iv * 2, 4}, A[8] = {0.9f, 0.6f, 0.4f, 0.9f, 0.55f, 0.6f, 0.35f, 0.2f}; bank(88 * f_pow(2.7f, bend) * tone, O, A); }                                            // pulse
+        const float br = (480 + 900 * evL * (0.4f + 0.6f * g)) * (kind == 1 ? 0.75f : 1); for (int k = 0; k < 8; k++) { const float d = vf[k] / br; vg[k] *= f_max(0, 1 + 0.8f * evVa[k]) / (1 + d * d); }
       }
-      for (int k = 0; k < 8; k++) { evV[k] += TAU * vf[k] * dt; while (evV[k] > PI) evV[k] -= TAU; v += f_sinq(evV[k]) * vg[k]; }
+      for (int k = 0; k < 8; k++) { evV[k] += TAU * vf[k] * dt; while (evV[k] > TAU) evV[k] -= TAU; if (vg[k] != 0) v += f_sinq(evV[k]) * vg[k]; }
+      evThr += TAU * dt * (kind == 6 ? 2.2f + 11 * g : kind == 9 ? 3.2f + 17 * g : 0.35f + 0.8f * g) * beatR; if (evThr > TAU) evThr -= TAU; const float th = 0.5f + 0.5f * f_sinq(evThr); float air = 4;
       if (kind == 1) { v *= 0.42f * (1 + 0.28f * b1); const float d = v * 1.5f; v = 0.45f * v + 0.55f * d / (1 + f_abs(d)); }      // a small speaker driven hard: that is where the growl comes from
-      else v *= kind == 2 ? 0.30f : 0.28f;
-      const float wind = evB[4].bp(n, f_min(TAU * vf[0] * (kind == 3 ? 6.0f : 4.0f) * dt, 0.7f), kind == 3 ? 0.35f : 0.8f) * (kind == 3 ? 1.1f : kind == 2 ? 0.45f : 0.30f);
-      v = (v + wind * (0.15f + 0.85f * evL)) * (0.07f * f_clamp(hz / 12, 0, 1) + 0.10f * x + 0.62f * evL * (0.45f + 0.55f * f_clamp(x * 2.2f, 0, 1)));
+      else if (kind == 6) { v *= 0.34f * (0.42f + 0.80f * th); air = 7; }
+      else if (kind == 7) { const float ix = 0.7f + 1.9f * evL + 0.5f * th; v = 0.62f * f_sinq(wrap(evV[0] + ix * f_sinq(evV[1]))) + 0.40f * f_sinq(wrap(evV[2] + 0.6f * ix * f_sinq(evV[3]))) + 0.30f * f_sinq(evV[4]) + 0.35f * f_sinq(evV[3]); v *= 0.62f; air = 3; }
+      else if (kind == 8) { v *= 0.40f; air = 5; }
+      else if (kind == 9) { v *= 0.34f * (0.22f + 1.15f * th * th); air = 5; }
+      else v *= (kind == 2 ? 0.32f : 0.30f) * (0.82f + 0.3f * th);
+      if (kind != 1) { const float d = v * 2.6f; v = 0.5f * v + 0.42f * d / (1 + f_abs(d)); }      // a little drive, or pure notes would sound like an organ
+      const float wind = evB[4].bp(n, f_min(TAU * f_min(vf[0] * air * (kind == 6 ? 0.7f + 0.6f * th : 1), 780.0f) * dt, 0.7f), kind == 3 ? 0.35f : 0.6f) * (kind == 3 ? 1.0f : kind == 6 ? 0.8f : 0.4f);
+      v = (v + wind * (0.15f + 0.85f * evL)) * (0.09f * f_clamp(hz / 8, 0, 1) + 0.20f * f_pow(g, 0.6f) + 0.56f * evL * (0.45f + 0.55f * f_clamp(x * 2.2f, 0, 1)));
+      v = evSoft[4].lp(v, TAU * 1900 * dt, 1.3f);
     }
-    evBuf[f] = evSoft[3].lp(evSoft[2].lp(out + v * amt * 0.42f, TAU * 900 * dt, 1.25f), TAU * 1700 * dt, 1.25f);
+    evBuf[f] = evSoft[3].lp(evSoft[2].lp(out, TAU * 900 * pass * dt, 1.25f), TAU * 1700 * pass * dt, 1.25f) * (1.7f - 1.35f * hush) + v * amt * 2.0f;
     if (real) {
       // the engine is not in the car, but it is a whole engine: here is only its gearbox, which exists just as numbers
       const float gears = f_max(1, PV(evGears)), red = PV(evRed), lo = 850; float to;
@@ -1142,7 +1171,7 @@ int runElectric(int frames) {
 
 void evReset(int keep) {
   if (PV(evSound) < 3.5f || PV(evSound) > 4.5f || PV(evRed) < 500) loudest = 1.0f;      // with a real engine behind the loudspeakers its own loudness counts
-  for (int m = 0; m < 2; m++) for (int k = 0; k < EVO; k++) evPh[m][k] = 0.37f * k, evAm[m][k] = 0; for (int k = 0; k < 8; k++) evV[k] = 0.7f * k - 2.5f, evVa[k] = 0; for (int k = 0; k < 5; k++) evB[k] = Svf(), evBed[k] = 0; for (int k = 0; k < 4; k++) evSoft[k] = Svf(); evNl[0] = evPw[0] = evPw[1] = evSlow[0] = evSlow[1] = evSlow[2] = 0; evCnt = 0; evSh[0] = evSh[1] = 0; evMute = 0;
+  for (int m = 0; m < 2; m++) for (int k = 0; k < EVO; k++) evPh[m][k] = 0.37f * k, evAm[m][k] = 0; for (int k = 0; k < 8; k++) evV[k] = 0.7f * k, evVa[k] = 0; for (int k = 0; k < 5; k++) evB[k] = Svf(), evBed[k] = 0; evThr = evShep = 0; for (int k = 0; k < 5; k++) evSoft[k] = Svf(); evNl[0] = evPw[0] = evPw[1] = evSlow[0] = evSlow[1] = evSlow[2] = 0; evCnt = 0; evSh[0] = evSh[1] = 0; evMute = 0;
   if (!keep) { evT = evL = 0; evGear = 0; evRev = 850; evIce = evFade = 0; evRun = 0; evW1 = 1; evRat = f_max(1, PV(evLow)); }
 }
 // The engine behind the loudspeakers has a red line and an idle of its own: its pipes and its turbo are built for those
@@ -1418,7 +1447,7 @@ int run(int frames) {
 
     // block: cylinder pressure steps, valve seating and gears. Broad and dull: a block is bolted to a car, it does not ring.
     // the cam lays the valves down gently when the engine turns slowly: at idle they must not be heard one by one
-    float rr = rpm * 1e-3f; const float seat = f_min(0.028f + 0.022f * rr * rr, 0.12f + 0.10f * rr);
+    float rr = rpm * 1e-3f; const float seat = f_min(0.028f + 0.022f * rr * rr, 0.12f + 0.10f * rr) * (diesel ? 0.35f + 0.65f * f_step(1.05f, 1.7f, rr) : 1.0f);
     for (int i = 0; i < ncyl; i++) {
       Cyl& c = cyl[i];
       if (prevSeat[i] > 0 && c.liftIn <= 0) tick += (0.75f + 0.25f * noise()) * seat;
@@ -1431,7 +1460,7 @@ int run(int frames) {
     blockHp += (blockLp - blockHp) * 0.06f;
     float ex = (blockLp - blockHp) * (diesel ? 1.6f : 5.5f * (1 + GR_E * rough)) + tick * 5.0f; tick *= 0.55f;
     float me = bpm[0].run(ex) * 0.75f + bpm[1].run(ex) * 0.65f + bpm[2].run(ex) * 0.45f + bpm[3].run(ex) * 0.30f + bpm[4].run(ex) * 0.17f + bpm[5].run(ex) * 0.10f;
-    if (diesel) { const float y = dieselVoice(th, blockLp); dSoft += (y - dSoft) * (1 - 0.72f * tame); me += 1.25f * (1 - 0.62f * tame) * dSoft; }
+    if (diesel) { const float y = dieselVoice(th, blockLp); const float low = f_step(1.9f, 1.05f, rr); dSoft += (y - dSoft) * f_min(1 - 0.72f * tame, 1 - 0.70f * low); me += 1.25f * (1 - 0.62f * tame * (1 - D_NEAR * low)) * dSoft; }
     if (PV(gearWhine) > 0 && (mode == 1 || mode == 4)) {
       // gear teeth: a thin line that follows the shafts and leans on the torque
       static const float teeth[8] = {0, 13, 17, 21, 25, 28, 31, 33}; int g = mode == 1 ? curGear : (int)f_clamp(PV(gearNo) < 0 ? 1 : PV(gearNo), 0, 7);

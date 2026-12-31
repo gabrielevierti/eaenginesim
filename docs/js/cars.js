@@ -740,40 +740,41 @@ export const CARS = TABLE.trim().split('\n').map(line => {
   if (simple.fix.vvt) simple.fix.vvtLo = Math.round(redline * 0.028) * 10;
   return { id, brand, model, year: +year, cls, layout: L, cc, ps, psAt, nm: +nm, nmAt, nmTo: nmTo || 0, byHand: /headFlow=/.test(par), own: words(par), down: o.down ?? { s: 0.4, r: 1.2, b: 0 }[cls] ?? 0.1, simple };
 });
-// Electric cars: id | brand | model | year | class | PS | Nm (all motors together, at the motors) | highest motor speed | reduction | kg km/h drive | pole pairs, teeth of the pinion, order of the second pair of gears | sound: 0 only the machine, 1 the drive's own low orders made louder, 2 airy chord, 3 turbine, 4 a real combustion engine, 5 howling gears; its pitch, how much of it, how much of the machine | road and wind | extras
-// Most electric cars play nothing through their loudspeakers while they drive: here they do not either. Where a maker does add a sound, ours follows its idea, not its recording.
+// Electric cars: id | brand | model | year | class | PS | Nm (all motors together, at the motors) | highest motor speed | reduction | kg km/h drive | pole pairs, teeth of the pinion, order of the second pair of gears | sound, its pitch, how much of it, how much of the machine | sound deadening of the cabin, 0 none to 1 a limousine | extras
+// Sounds: 0 only the machine, 1 reactor (the drive's own low orders made louder), 2 choir, 3 turbine, 4 a real combustion engine, 5 howling gears, 6 hover, 7 warp, 8 endless climb, 9 pulse.
+// They are science fiction and they are ours: most of these cars play nothing in reality ("Motor only" on the page). Under them there is always the real machine, as loud as the cabin lets it be.
 // Power and torque are the makers' figures. Known from the inside: the Tesla 3 and Y (31 teeth against 81), the i3 (order 25), the Leaf (order 24), the Zoe (orders near 8 and 48), the two gears
 // at the back of the Taycan and the e-tron GT. The other teeth and poles are a reasonable guess, because hardly any maker publishes them. There is nothing to calibrate.
 const VOLTS = `
-tesla-model-s-plaid|Tesla|Model S Plaid|2021|s|1020|1420|20000|7.56|2162 322 awd|3 29 9.2|0 1 0 2.6|0.7
-tesla-model-3-performance|Tesla|Model 3 Performance|2024|p|460|723|18100|9.04|1851 262 awd|3 31 8.4|0 1 0 2.0|0.9
-tesla-model-y-long-range|Tesla|Model Y Long Range|2022|d|378|493|17900|9.04|1979 217 awd|3 31 8.4|0 1 0 1.15|1.1
-tesla-roadster|Tesla|Roadster|2008|p|292|380|14000|8.28|1238 201 rwd|2 27 8.1|0 1 0 3.0|1.1
-porsche-taycan-turbo-s|Porsche|Taycan Turbo S|2020|s|761|1050|16000|8.05|2295 260 awd|4 27 9.6|1 1.0 1.0 0.9|0.6|low=1.93
-porsche-taycan-turbo-gt|Porsche|Taycan Turbo GT|2024|s|1034|1240|16000|8.05|2290 290 awd|4 27 9.6|1 1.06 1.15 1.4|0.8|low=1.93
-audi-rs-e-tron-gt|Audi|RS e-tron GT|2021|s|646|830|16000|8.05|2347 250 awd|4 27 9.6|1 0.8 0.85 0.75|0.6|low=1.93
-rimac-nevera|Rimac|Nevera|2021|s|1914|2340|17600|4.6|2300 412 awd|4 33 12|5 1.15 0 0.75|0.8
-lucid-air-sapphire|Lucid|Air Sapphire|2023|s|1251|1940|20000|7.05|2424 330 awd|3 23 7.4|0 1 0 2.2|0.6
-xiaomi-su7-ultra|Xiaomi|SU7 Ultra|2025|s|1548|1770|27200|9.2|2360 350 awd|4 23 7.0|3 1.3 0.8 1.5|0.8
-hyundai-ioniq-5-n|Hyundai|Ioniq 5 N|2023|p|650|770|21000|10|2205 260 awd|4 25 8.0|4 1.0 1.0 0.35|0.6|engine=hyundai-i30-n red=8000 gears=8
-kia-ev6-gt|Kia|EV6 GT|2022|p|585|740|21000|10|2200 260 awd|4 25 8.0|3 0.72 0.7 0.9|0.9
-bmw-i4-m50|BMW|i4 M50|2021|p|544|795|14000|8.77|2215 225 awd|3 29 9.0|2 0.9 0.9 0.8|0.8
-bmw-i3|BMW|i3|2013|d|170|250|11400|9.67|1195 150 rwd|6 25 8.1|0 1 0 1.35|1.2
-mercedes-eqs-450|Mercedes|EQS 450+|2021|d|333|568|14000|9.5|2480 210 rwd|3 29 8.8|2 0.66 0.55 0.5|0.6
-mg4-electric|MG|MG4 Electric|2022|d|204|250|16000|10.4|1685 160 rwd|4 25 7.6|0 1 0 1.25|1.2
-volkswagen-id-3|Volkswagen|ID.3|2020|d|204|310|16000|11.53|1794 160 rwd|4 25 7.1|0 1 0 0.95|1.1
-renault-5-e-tech|Renault|5 E-Tech|2024|d|150|245|16000|11.4|1449 150 fwd|2 23 7.4|0 1 0 1.1|1.1
-renault-zoe|Renault|Zoe R135|2019|d|136|245|11200|9.32|1502 140 fwd|4 24 8.0|0 1 0 1.3|1.2
-fiat-500e|Fiat|500e|2020|d|118|220|12800|9.6|1365 150 fwd|4 23 7.8|0 1 0 1.2|1.2
-abarth-500e|Abarth|500e|2023|p|155|235|14000|9.6|1410 155 fwd|4 23 7.8|4 1.0 1.0 0.35|0.8|engine=abarth-595 red=6500 gears=1
-mini-cooper-se|Mini|Cooper SE|2020|d|184|270|11400|8.7|1365 150 fwd|6 25 8.4|2 1.0 0.35 1.1|1.1
-nissan-leaf|Nissan|Leaf|2018|d|150|320|10400|8.19|1580 144 fwd|4 17 7.6|0 1 0 1.3|1.2
-dacia-spring|Dacia|Spring 65|2023|d|65|113|14000|9.9|975 125 fwd|4 21 7.0|0 1 0 1.7|1.4
+tesla-model-s-plaid|Tesla|Model S Plaid|2021|s|1020|1420|20000|7.56|2162 322 awd|3 29 9.2|7 1.0 1.0 1.6|0.55
+tesla-model-3-performance|Tesla|Model 3 Performance|2024|p|460|723|18100|9.04|1851 262 awd|3 31 8.4|7 1.3 0.85 1.3|0.45
+tesla-model-y-long-range|Tesla|Model Y Long Range|2022|d|378|493|17900|9.04|1979 217 awd|3 31 8.4|6 1.15 0.7 1.0|0.5
+tesla-roadster|Tesla|Roadster|2008|p|292|380|14000|8.28|1238 201 rwd|2 27 8.1|9 1.25 0.8 1.9|0.05
+porsche-taycan-turbo-s|Porsche|Taycan Turbo S|2020|s|761|1050|16000|8.05|2295 260 awd|4 27 9.6|1 1.0 1.05 0.9|0.75|low=1.93
+porsche-taycan-turbo-gt|Porsche|Taycan Turbo GT|2024|s|1034|1240|16000|8.05|2290 290 awd|4 27 9.6|1 1.06 1.2 1.4|0.4|low=1.93
+audi-rs-e-tron-gt|Audi|RS e-tron GT|2021|s|646|830|16000|8.05|2347 250 awd|4 27 9.6|1 0.8 0.9 0.8|0.8|low=1.93
+rimac-nevera|Rimac|Nevera|2021|s|1914|2340|17600|4.6|2300 412 awd|4 33 12|8 1.15 1.15 1.3|0.25
+lucid-air-sapphire|Lucid|Air Sapphire|2023|s|1251|1940|20000|7.05|2424 330 awd|3 23 7.4|8 0.85 0.85 1.3|0.85
+xiaomi-su7-ultra|Xiaomi|SU7 Ultra|2025|s|1548|1770|27200|9.2|2360 350 awd|4 23 7.0|3 1.25 1.0 1.4|0.5
+hyundai-ioniq-5-n|Hyundai|Ioniq 5 N|2023|p|650|770|21000|10|2205 260 awd|4 25 8.0|4 1.0 1.0 0.6|0.55|engine=hyundai-i30-n red=8000 gears=8
+kia-ev6-gt|Kia|EV6 GT|2022|p|585|740|21000|10|2200 260 awd|4 25 8.0|9 0.9 0.9 0.9|0.6
+bmw-i4-m50|BMW|i4 M50|2021|p|544|795|14000|8.77|2215 225 awd|3 29 9.0|2 0.95 1.0 0.8|0.75
+bmw-i3|BMW|i3|2013|d|170|250|11400|9.67|1195 150 rwd|6 25 8.1|2 1.4 0.6 1.2|0.3
+mercedes-eqs-450|Mercedes|EQS 450+|2021|d|333|568|14000|9.5|2480 210 rwd|3 29 8.8|6 0.8 0.85 0.6|0.95
+mg4-electric|MG|MG4 Electric|2022|d|204|250|16000|10.4|1685 160 rwd|4 25 7.6|9 1.45 0.65 1.2|0.25
+volkswagen-id-3|Volkswagen|ID.3|2020|d|204|310|16000|11.53|1794 160 rwd|4 25 7.1|6 1.45 0.65 0.95|0.45
+renault-5-e-tech|Renault|5 E-Tech|2024|d|150|245|16000|11.4|1449 150 fwd|2 23 7.4|9 1.1 0.75 1.0|0.4
+renault-zoe|Renault|Zoe R135|2019|d|136|245|11200|9.32|1502 140 fwd|4 24 8.0|3 0.85 0.55 1.2|0.25
+fiat-500e|Fiat|500e|2020|d|118|220|12800|9.6|1365 150 fwd|4 23 7.8|2 1.2 0.7 1.1|0.3
+abarth-500e|Abarth|500e|2023|p|155|235|14000|9.6|1410 155 fwd|4 23 7.8|4 1.0 1.0 0.6|0.25|engine=abarth-595 red=6500 gears=1
+mini-cooper-se|Mini|Cooper SE|2020|d|184|270|11400|8.7|1365 150 fwd|6 25 8.4|7 1.55 0.75 1.0|0.35
+nissan-leaf|Nissan|Leaf|2018|d|150|320|10400|8.19|1580 144 fwd|4 17 7.6|3 1.05 0.55 1.2|0.35
+dacia-spring|Dacia|Spring 65|2023|d|65|113|14000|9.9|975 125 fwd|4 21 7.0|6 1.7 0.45 1.5|0.0
 `;
 for (const line of VOLTS.trim().split('\n')) {
   const [id, brand, model, year, cls, ps, nm, red, ratio, veh, mot, say, road, more] = line.split('|'), [mass, top, drive] = veh.split(' '), [pp, z, mesh] = mot.split(' ').map(Number), [voice, tone, amt, whine] = say.split(' ').map(Number), seed = [...id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 997, 7), v = top / 3.6, kw = ps * 0.73549875, base = Math.round(kw * 9549 / nm);
   const extra = Object.fromEntries((more || '').split(' ').filter(Boolean).map(q => q.split('='))), donor = extra.engine && CARS.find(c => c.id === extra.engine).simple;
-  const fix = { ...(donor ? { ...donor.fix, evRed: +extra.red, evGears: +extra.gears, pops: 0.7, fuelCut: 0 } : { bore: 80, stroke: 80, cr: 10, forced: 0, pops: 0 }), redline: +red, idle: 0, mass: +mass, cda: { s: 0.5, p: 0.6, d: 0.65 }[cls], shiftKind: 0, shiftMs: 60, gears: 1, finalG: 4, g1: +(ratio / 4).toFixed(3), limiter: 0, inertia: +(0.02 + kw * 0.00012).toFixed(3), evKw: +kw.toFixed(1), evNm: +nm, evPoles: pp, evTeeth: z, evMesh: mesh, evLow: +(extra.low || 0), evRoad: +road, evPwm: 9000, evSound: voice, evTone: tone, evAmt: amt, evWhine: whine, evSeed: seed, loud: { s: 0.85, p: 0.75, d: 0.5 }[cls] };
+  const fix = { ...(donor ? { ...donor.fix, evRed: +extra.red, evGears: +extra.gears, pops: 0.7, fuelCut: 0 } : { bore: 80, stroke: 80, cr: 10, forced: 0, pops: 0 }), redline: +red, idle: 0, mass: +mass, cda: { s: 0.5, p: 0.6, d: 0.65 }[cls], shiftKind: 0, shiftMs: 60, gears: 1, finalG: 4, g1: +(ratio / 4).toFixed(3), limiter: 0, inertia: +(0.02 + kw * 0.00012).toFixed(3), evKw: +kw.toFixed(1), evNm: +nm, evPoles: pp, evTeeth: z, evMesh: mesh, evLow: +(extra.low || 0), evHush: +road, evPwm: 9000, evSound: voice, evTone: tone, evAmt: amt, evWhine: whine, evSeed: seed, loud: { s: 0.85, p: 0.75, d: 0.5 }[cls] };
   // the red line is where the motor really gets in this car: at the declared top speed, a hair more
   const reach = v / 0.31 * ratio * 9.5493 * 1.02; if (reach < fix.redline) fix.redline = Math.round(reach / 50) * 50;
   const simple = { ...(donor ? { ...donor, custom: { ...(donor.custom || layoutById(donor.layout)), name: 'Electric' } } : { layout: 'custom', custom: { kind: 'I', n: 1, v: 0, fire: [0], name: 'Electric' }, cc: 402, style: 0.3, air: 'na', boost: 0.8, exhaust: 'quiet', fuel: 'petrol', heads: 4 }), ev: 1, top: +top, drive, box: 'ev', grip: { s: 1.15, p: 1.05, d: 0.95 }[cls], front: drive === 'fwd' ? 0.58 : 0.49, fix };
