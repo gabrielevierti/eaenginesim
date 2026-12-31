@@ -38,7 +38,7 @@ const snap = () => JSON.stringify(state);
 let lastSnap = snap();
 
 function change(fn, { commit = true } = {}) {
-  fn(state); const old = spec; spec = toSpec(state);
+  fn(state); if (!state.car && state.pipe && state.pipe !== 'straight') delete state.pipe; const old = spec; spec = toSpec(state);
   if (commit) { const s = snap(); if (s !== lastSnap) { hist.push(lastSnap); if (hist.length > 80) hist.shift(); future = []; lastSnap = s; } }
   applied(old);
 }
@@ -227,7 +227,6 @@ function buildSimple() {
     Q(null, null, val(t('qCc'), () => (s().cc < 1000 ? nf(s().cc) + ' cm³' : nf(s().cc / 1000, s().cc % 100 ? 2 : 1) + ' L')), slider({ min: 50, max: 9000, log: true, get: () => s().cc, set: (v, c) => setS('cc', ccNice(v), c) })),
     Q(null, null, val(t('qStyle'), () => nf(spec.params.redline) + ' ' + t('rpm')), (() => { const p = el('p', { className: 'sub' }); binds.push(() => (p.textContent = t('styles')[Math.min(4, Math.floor(s().style * 4.99))])); return p; })(), slider({ min: 0, max: 1, step: 0.01, get: () => s().style, set: (v, c) => setS('style', v, c) }), el('div', { className: 'ends' }, el('span', {}, t('calm')), el('span', {}, t('wild')))),
     Q(t('qAir'), null, choice([['na', t('airNa')], ['turbo', t('airTurbo')], ['super', t('airSuper')]], () => s().air, v => setS('air', v))), boost,
-    Q(t('qEx'), null, choice([['quiet', t('exQuiet')], ['sport', t('exSport')], ['open', t('exOpen')]], () => s().exhaust, v => setS('exhaust', v))),
     Q(t('qPlace'), t('qPlaceS'), choice([[undefined, t('plFront')], ['mid', t('plMid')], ['rear', t('plRear')]], () => (s().place === 'mid' || s().place === 'rear' ? s().place : undefined), v => setS('place', v))),
     Q(t('qFuel'), null, choice([['petrol', t('petrol')], ['e85', t('e85')], ['diesel', t('diesel')], ['methanol', t('methanol')]], () => s().fuel, v => setS('fuel', v))),
     Q(t('qHeads'), null, choice([[2, '2'], [4, '4']], () => s().heads, v => setS('heads', v))), dataForm(), note);
@@ -249,7 +248,12 @@ let matched = null;
 const at = (rpm, k) => { const d = dyno; if (!d || !d.done) return null; const q = d.p.map((p, i) => [d.x[i], p && p[k]]).filter(([, v]) => v != null); for (let i = 1; i < q.length; i++) if (q[i][0] >= rpm) { const [x0, a] = q[i - 1], [x1, b] = q[i]; return a + (b - a) * (rpm - x0) / (x1 - x0); } return q.length ? q[q.length - 1][1] : null; };
 const plateau = c => (c.nmTo > c.nmAt ? c.nmAt * 0.4 + c.nmTo * 0.6 : c.nmAt), psOut = v => v * 0.98632;
 // the exhaust can be opened while the engine runs
-const pipeBar = () => el('div', { className: 'q' }, el('h2', {}, t('qPipe')), el('p', { className: 'sub' }, t('qPipeS')), choice(PIPES.map(p => [p, t('pipe_' + p)]), () => state.pipe || 'stock', v => change(s => { if (v === 'stock') delete s.pipe; else s.pipe = v; })));
+// One exhaust, one control. A real car goes from its own pipes to closed or open valves or a straight pipe; an engine built from nothing has no factory pipes, so it starts from quiet, sport or open.
+function pipeBar() {
+  const real = choice(PIPES.map(p => [p, t('pipe_' + p)]), () => state.pipe || 'stock', v => change(s => { const c = carById(s.car); if (c && s.simple.exhaust !== c.simple.exhaust) { release(s.simple, 'exhaust', c.simple.exhaust); s.simple.exhaust = c.simple.exhaust; } if (v === 'stock') delete s.pipe; else s.pipe = v; }));
+  const made = choice([['quiet', t('exQuiet')], ['sport', t('exSport')], ['open', t('exOpen')], ['straight', t('pipe_straight')]], () => (state.pipe === 'straight' ? 'straight' : state.simple.exhaust), v => change(s => { const e = v === 'straight' ? 'open' : v; if (s.simple.exhaust !== e) { release(s.simple, 'exhaust', e); s.simple.exhaust = e; s.preset = null; } if (v === 'straight') s.pipe = v; else delete s.pipe; }));
+  binds.push(() => { real.hidden = !theCar(); made.hidden = !!theCar(); }); return el('div', { className: 'q' }, el('h2', {}, t('qEx')), el('p', { className: 'sub' }, t('qPipeS')), real, made);
+}
 const humBar = () => el('div', { className: 'q' }, el('h2', {}, t('qHum')), el('p', { className: 'sub' }, t('qHumS')), choice([[undefined, t('humOwn')], ...HUMS.map(k => [k, t('hum' + k)])], () => state.hum, v => change(s => { if (v === undefined) delete s.hum; else s.hum = v; })));
 function carBar() {
   const box = el('div', { className: 'car' }); binds.push(() => {

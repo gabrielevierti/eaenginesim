@@ -63,7 +63,7 @@ export class Car {
     this.cap = share > 1.35 ? 1 : clamp(guess * this.trust, 0.12, 1);
     this.room += clamp(this.cap - this.room, -dt * 5, dt * (shut ? 1.8 : 0.9)); if (this.start) this.room = Math.min(this.room, this.cap);
     // changing up, the flywheel comes down all at once on tyres that are already at their limit: the clutch lets it through a little at a time
-    this.slow = shut || out.shifting ? 0 : this.slow + dt; this.soft = !shut && !this.start && !this.flow && this.gear > 1 && share < 1.1 && this.pressed ? clamp((1.15 - this.hold * this.wheelR * (0.9 + 2.4 * this.slow) / Math.max(this.most * (this.forced ? 3.2 : 2) * i * 0.92, 1)) / 1.2, 0, 0.85) : Math.max(0, this.soft - dt * 6);
+    this.slow = shut || out.shifting ? 0 : this.slow + dt; this.soft = !shut && !this.start && !this.flow && this.gear > 1 && share < 1.1 && this.pressed ? clamp((1.15 - this.hold * this.wheelR * (0.9 + (this.bike ? 4 : 2.4) * this.slow) / Math.max(this.most * (this.forced ? 3.2 : 2) * i * 0.92, 1)) / 1.2, 0, 0.85) : Math.max(0, this.soft - dt * 6);
     const want = shut || !this.start ? clamp((over - 0.7) * 0.5, 0, 0.75) : 0; this.cut += (want - this.cut) * Math.min(1, dt * (want > this.cut ? 40 : 14));
   }
   // Engine braking control, on bikes. Braking hard leaves almost no weight on the back wheel, and the engine alone would drag it to a skid: a little gas keeps it turning with the road.
