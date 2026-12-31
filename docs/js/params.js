@@ -110,7 +110,9 @@ export const SECTIONS = [
     ['evKw', 'Peak power', 'kW', 0, 2000, 1, 'Above zero the car is electric and everything about cylinders is ignored.'],
     ['evNm', 'Peak torque', 'Nm', 0, 4000, 1, 'Given from standstill, until the power is reached.'],
     ['evPoles', 'Pole pairs', '', 1, 12, 1, 'They set the note of the magnets.'],
-    ['evTeeth', 'Teeth of the pinion', '', 8, 60, 1, 'They set the note of the reduction gear.'],
+    ['evTeeth', 'Teeth of the pinion', '', 8, 60, 1, 'They set the high note of the reduction gear.'],
+    ['evMesh', 'Order of the second gears', '', 2, 30, 0.1, 'Teeth that meet for each turn of the motor in the second pair: the low note.'],
+    ['evRoad', 'Road and wind', '×', 0, 2, 0.05, 'What tyres and air add in the cabin.'],
     ['evPwm', 'Inverter frequency', 'Hz', 2000, 20000, 100, 'A faint hiss at low speed.'],
   ]),
   S('air', 'Air and vehicle', [

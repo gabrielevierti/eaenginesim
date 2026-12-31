@@ -22,7 +22,7 @@ export function design(s) {
   if (s.heads === 2 && !diesel) bs += 0.10;
   const bore = F.bore || Math.cbrt(4 * vcyl * 1000 * bs / Math.PI), stroke = F.stroke || bore / bs;
   const sp = (diesel ? 13.2 + 2 * c : 15.6 + 6.0 * c + 3.6 * race) * (s.heads === 2 ? 0.93 : 1);
-  const red = F.redline || r(clamp(sp * 30000 / stroke, 2200, 19500), 100);
+  const red = F.evRed || F.redline || r(clamp(sp * 30000 / stroke, 2200, 19500), 100);
   const rodRatio = 1.62 + 0.25 * c + 0.3 * race;
   const cr = diesel ? 16.5 - 1.2 * c : clamp((10.4 + 2.2 * c + 0.8 * race) - 1.75 * b * (s.fuel === 'petrol' ? 1 : 0.6) + (s.fuel === 'petrol' ? 0 : 1.0), 7.5, 15.5);
 
@@ -113,8 +113,8 @@ export function pipeWork(p, at, cc) {
 }
 
 // The voice of an electric car: the one it came with, or another
-export const HUMS = [0, 1, 2, 3, 4, 5];
-export const humWork = (p, k) => ({ ...p, evSound: k, evAmt: k ? Math.max(p.evAmt, 1) : 0, evWhine: k === 5 ? 1.6 : k === 4 ? 0.15 : k ? Math.min(p.evWhine, 0.5) : Math.max(p.evWhine, 0.9), loud: k ? 0.85 : p.loud });
+export const HUMS = [0, 1, 2, 3, 4, 5];      // 4 needs the pistons, pipes and turbo of a real engine: only the cars that come with one have it
+export const humWork = (p, k) => k === 4 && !(p.evRed > 0) ? p : ({ ...p, evSound: k, evAmt: k ? Math.max(p.evAmt, 1) : 0, evWhine: k === 5 ? 0.7 : k === 4 ? 0.3 : k ? Math.min(p.evWhine, 0.7) : Math.max(p.evWhine, 0.9), loud: k ? 0.85 : p.loud });
 
 // simple choices + manual changes -> what the core needs
 export function toSpec(state) {

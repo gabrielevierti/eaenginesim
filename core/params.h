@@ -27,8 +27,10 @@
   X(redline, 6800) X(limiter, 0) X(limHz, 18) X(idle, 850) X(pops, 0.2) X(loud, 1) X(fuelCut, 1) \
   /* mechanics */ \
   X(friction, 1) X(inertia, 0.12) \
-  /* electric motor: with evKw above zero there is no combustion engine at all. Peak power, peak torque, pole pairs, teeth of the pinion, switching frequency of the inverter */ \
+  /* electric motor: with evKw above zero no combustion engine drives the car. Peak power, peak torque, pole pairs, teeth of the pinion, switching frequency of the inverter */ \
   X(evKw, 0) X(evNm, 0) X(evPoles, 4) X(evTeeth, 25) X(evPwm, 9000) X(evSound, 0) X(evTone, 1) X(evAmt, 1) X(evWhine, 1) X(evSeed, 1) \
+  /* order of the second pair of gears, short gear of a two-speed rear axle (times the long one, 0 none), road and wind in the cabin, red line and gears of the engine heard through the loudspeakers (evSound 4) */ \
+  X(evMesh, 8.5) X(evLow, 0) X(evRoad, 1) X(evRed, 0) X(evGears, 0) \
   /* environment */ \
   X(ambT, 293) X(ambP, 1.013) \
   /* numerics */ \

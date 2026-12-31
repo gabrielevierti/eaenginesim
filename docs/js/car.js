@@ -54,6 +54,10 @@ export class Car {
     const best = 0.55 + 0.085 * this.speed, over = (this.slip - best) / best, i = this.gear > 0 ? (this.cvt ? this.pulley || this.ratios[0] : this.ratios[this.gear - 1]) : 0; this.most = Math.max(this.most * (1 - dt * 0.01), out.torque || 0, this.torque * 0.8);
     if (!this.traction || !i || this.start === 1) { this.cap = this.room = 1; this.cut = this.soft = 0; return; }
     const road = (this.hold * this.wheelR + clamp(this.pull, 0, 20) / this.wheelR * (this.wheelJ + (out.engineInertia || 0))) / (0.92 * i), share = road / Math.max(this.most, 1), shut = out.clutchLock > 0.5, rpm = Math.max(out.rpm || 0, 1);
+    if (this.volts) {                                 // an electric motor gives exactly what it is asked for: work the pedal out, there is nothing to look for
+      const give = Math.min(this.volts.nm, this.volts.kw * 1000 / Math.max(rpm / RPM, 1)), want = road * (0.97 - 0.12 * clamp(over, -0.5, 2)); this.even = mix(this.even || want, want, Math.min(1, dt * 14));
+      this.cap = this.room = clamp(Math.pow(this.even / give, 0.8), 0.05, 1); this.cut = 0; this.soft = 0; return;
+    }
     const guess = Math.sqrt(share * clamp(rpm / this.redline, 0.12, 1)) * 1.25;                                                  // a first idea, good for any engine; trust corrects it for this one
     this.road = road; this.pullTq = mix(this.pullTq || 0, out.torque || 0, Math.min(1, dt * 12));
     if (this.met === 1) { this.met = 2; this.trust = clamp(Math.max(this.gas, this.keep * 0.8) * clamp(Math.pow(road / Math.max(this.pullTq, road * 0.1), 0.6), 0.5, 2.2) / guess, 0.3, 3); }      // the launch is over: go on from the gas there is
@@ -169,6 +173,6 @@ export class Car {
 export const ratiosOf = p => ['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7', 'g8'].slice(0, p.gears || 6).map(k => p[k] * p.finalG);
 // what a Car needs to know, from the numbers of an engine file and the simple choices of the page
 export const carFrom = (p, s = {}, more = {}) => ({
-  mass: p.mass + 75, cda: p.cda, wheelR: p.wheelR, ratios: ratiosOf(p), idle: p.idle, redline: p.redline, diesel: p.fuel === 2, drive: s.drive || (s.style < 0.3 && !s.place ? 'fwd' : 'rwd'), cvt: !!s.cvt,
-  ...(s.bike ? { bike: true, tall: 0.42, wheelJ: 0.75, launchAt: Math.round(p.redline * 0.0055) * 100 } : {}), front: s.bike ? 0.51 : s.front ? s.front : s.place === 'rear' ? 0.39 : s.place === 'mid' ? 0.42 : s.drive === 'fwd' || (!s.drive && s.style < 0.3) ? 0.62 : 0.53, grip: s.grip || 1, forced: p.forced > 0, box: s.ev ? 'ev' : s.cvt ? 'cvt' : s.box && (p.shiftKind === 1) === (s.box === 'auto') && (p.shiftKind === 2) === (s.box === 'manual') ? s.box : ['dct', 'auto', 'manual'][p.shiftKind] || 'dct', shiftTime: (p.shiftMs || 150) / 1000, ...more,
+  ...(p.evKw > 0 ? { volts: { nm: p.evNm, kw: p.evKw } } : {}), mass: p.mass + 75, cda: p.cda, wheelR: p.wheelR, ratios: ratiosOf(p), idle: p.idle, redline: p.redline, diesel: p.fuel === 2, drive: s.drive || (s.style < 0.3 && !s.place ? 'fwd' : 'rwd'), cvt: !!s.cvt,
+  ...(s.bike ? { bike: true, tall: 0.42, wheelJ: 0.75, launchAt: Math.round(p.redline * 0.0055) * 100 } : {}), front: s.bike ? 0.51 : s.front ? s.front : s.place === 'rear' ? 0.39 : s.place === 'mid' ? 0.42 : s.drive === 'fwd' || (!s.drive && s.style < 0.3) ? 0.62 : 0.53, grip: s.grip || 1, forced: p.forced > 0 && !(p.evKw > 0), box: s.ev ? 'ev' : s.cvt ? 'cvt' : s.box && (p.shiftKind === 1) === (s.box === 'auto') && (p.shiftKind === 2) === (s.box === 'manual') ? s.box : ['dct', 'auto', 'manual'][p.shiftKind] || 'dct', shiftTime: (p.shiftMs || 150) / 1000, ...more,
 });
