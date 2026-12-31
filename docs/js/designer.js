@@ -63,7 +63,7 @@ export function design(s) {
     priLen: r(n === 4 && !turbo && c > 0.45 && lines === 1 ? priLen * 0.62 : priLen, 5), priDia: r(priD, 0.5), priTaper: 1, priUneven: L.uneven && c < 0.7 ? L.uneven : 0, secLen: r(priLen * 0.55, 5), secDia: r(priD * 1.22, 0.5),
     colLen: r(clamp(260 + 520 * Math.cbrt(s.cc / 2000), 150, 1000) * (open ? Math.max(0.5, Math.min(1, 0.75 / pl1)) * pl1 : pl1), 10), colDia: r(pipe, 0.5), cat: open || (c > 0.8 && !F.bore) ? 0 : 1,
     midLen: r(clamp(220 + 760 * Math.cbrt(s.cc / 2000), 150, 1600) * (open ? Math.max(0.4, Math.min(1, 0.6 / pl2)) * pl2 : pl2), 10),
-    mufVol: open ? 0 : r(clamp((quiet ? 11 : 4) * Math.sqrt(s.cc / 2000), 0.3, 22), 0.1), mufType: quiet ? 1 : 0, mufAbs: open ? 0.06 : quiet ? 0.6 : 0.2,
+    mufVol: open ? 0 : r(clamp((quiet ? 11 : 4) * Math.sqrt(s.cc / 2000), 0.3, 22), 0.1), mufType: quiet && !diesel ? 1 : 0, mufAbs: open ? 0.06 : quiet ? 0.6 : 0.2,
     tailLen: r(clamp(300 * Math.cbrt(s.cc / 2000), 120, 500) * (open ? 0.8 : 1) * pl3, 10), pipeGap: s.place === 'rear' ? 0.12 : 0.4, edge: 1, tailDia: r(pipe * (quiet ? 0.86 : 0.98), 0.5), tailTaper: open && c > 0.6 ? 1.25 : 1,
     forced: s.air === 'turbo' ? 1 : s.air === 'super' ? 2 : 0, boost: r(b || 0.8, 0.05),
     boostTop: 0, boostFrom: 0.55, compDia: r(clamp(10.7 * Math.sqrt(flow), 26, 110), 0.5), turbArea: r(clamp(flow * 0.13, 0.4, 40), 0.1), turboJ: r(clamp(2.8 * Math.pow(10.7 * Math.sqrt(flow) / 54, 4.5), 0.1, 90), 0.05), icEff: 0.75,
@@ -101,9 +101,20 @@ export function release(simple, key, value) {
   (BOUND[key] || []).forEach(k => delete f[k]);
 }
 
+// The four positions of the exhaust: as the factory made it, valves shut, valves open, straight pipe without catalyst. The library has the same in eaes_set_exhaust()
+export const PIPES = ['stock', 'shut', 'open', 'straight'];
+export function pipeWork(p, at, cc) {
+  if (p.evKw > 0) return p;                         // nothing comes out of an electric motor
+  const oil = p.fuel === 2, up = p.mufType > 0.5 ? 1.7 : 1, can = 2 * Math.sqrt(cc / 2000), edge = p.edge ?? 1, q = { ...p, loud: 1 };
+  if (at === 'shut') Object.assign(q, { mufVol: r(Math.max(p.mufVol, can) * 1.5, 0.01), mufAbs: Math.min(0.75, p.mufAbs + 0.35), edge: r(edge * 0.8, 0.01), pops: r(p.pops * 0.2, 0.01), loud: 0.55 });
+  if (at === 'open') Object.assign(q, { mufVol: r(p.mufVol * 0.45, 0.01), mufAbs: r(p.mufAbs * 0.4, 0.01), mufType: 0, edge: r(Math.min(2, edge * 1.15), 0.01), pops: oil ? 0 : Math.max(p.pops, 0.8), loud: r(1.12 * up, 0.01) });
+  if (at === 'straight') Object.assign(q, { mufVol: 0, mufAbs: 0.04, mufType: 0, cat: 0, edge: r(Math.min(2, edge * 1.3), 0.01), pops: oil ? 0 : 1.3, loud: r(1.3 * up, 0.01) });
+  return q;
+}
+
 // simple choices + manual changes -> what the core needs
 export function toSpec(state) {
   const L = state.simple.custom || layoutById(state.simple.layout);
-  const auto = design(state.simple), params = { ...auto, ...state.over };
+  const auto = design(state.simple); let params = { ...auto, ...state.over }; params = pipeWork(params, state.pipe, Math.PI / 4 * params.bore ** 2 * params.stroke * L.n / 1000);
   return { params, auto, layout: L, cyl: cylinders(L), cc: Math.PI / 4 * params.bore ** 2 * params.stroke * L.n / 1000 };
 }

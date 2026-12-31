@@ -28,7 +28,7 @@ export class EngineHost {
     const m = this.pending; this.pending = null;
     m.spec.params.cellMm = CELL[this.quality]; this.sim.sr = this.sr / this.div;
     this.sim.load(m.spec, m.keep && this.ready); if (m.live) for (const k in m.live) this.sim.set(k, m.live[k]);
-    this.ready = true; this.best = this.sim.x.es_loudest(); this.fade = 0; this.tWave = 0; this.work = m.spec.cyl.length; if (this.wantQ < 0) this.setQuality(this.fit());
+    this.ready = true; this.best = this.sim.x.es_loudest(); this.loud = this.sim.get('loud'); this.fade = 0; this.tWave = 0; this.work = m.spec.cyl.length; if (this.wantQ < 0) this.setQuality(this.fit());
     this.post({ t: 'loaded', id: m.id, cells: this.sim.x.es_cells() });
   }
   // 0 is full quality; 1 and 2 simulate at a half and a third of the output rate with longer cells
@@ -74,7 +74,7 @@ export class EngineHost {
       // a single crack several times louder than the rest would push everything else down: round it off, as an ear or a microphone does
       const over = x / (this.level * KNEE), q4 = over * over * over * over, round = q4 > 0.004 ? 1 / Math.sqrt(Math.sqrt(1 + q4)) : 1, xr = x * round;
       this.peak = xr > this.peak ? xr : this.peak * this.rel;
-      if (!(i & 15)) { this.best = Math.max(this.best * this.forget, this.level); this.auto = LOUD / Math.sqrt(this.level * this.best); }
+      if (!(i & 15)) { this.best = Math.max(this.best * this.forget, this.level); this.auto = LOUD * this.loud / Math.sqrt(this.level * this.best); }
       this.fade += (fadeTo - this.fade) * fk;
       const want = Math.min(this.auto, 0.86 / this.peak), z = this.at, [d0, d1, d2, d3, d4] = this.late; this.gSum += want - this.gains[z]; this.gains[z] = want;
       d0[z] = l * round; d1[z] = r * round; d2[z] = q * round; d3[z] = m * round; d4[z] = u * round; const o = this.at = (z + 1) % AHEAD, g = this.gSum / AHEAD * this.fade;

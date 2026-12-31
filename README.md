@@ -12,12 +12,14 @@ It is also an engine for car games: the game says what the car is doing, EAEngin
 
 ## Real cars
 
-623 of them, from 94 makes and from 1908 to 2027, 19 of them MotoGP bikes. Search them by name, make, year or kind of engine.
+669 of them, from 102 makes and from 1908 to 2027: cars, MotoGP bikes, road motorcycles and electric cars. Search them by name, make, year or kind of engine.
 
 - **Supercars**: Ferrari Monza SP2, 812 Superfast and Competizione, Daytona SP3, F40, LaFerrari and F80, Porsche 911 GT3 RS and Carrera GT, Lamborghini Miura, Aventador SVJ and Temerario, McLaren F1, GMA T.50, Aston Martin Valkyrie, Koenigsegg, Pagani, the V16 of the Bugatti Tourbillon.
 - **Everyday cars**: small petrol engines, diesels and hybrids of the big makers, pick-ups, vans, and two trucks.
 - **Classics**: Alfa Giulia GTA, Lancia Stratos, Jaguar E-Type, Mercedes 300 SL, the Italian small cars, the American V8s of the sixties, the Japanese turbos of the nineties, up to the Ford Model T.
 - **Racing cars**: Formula 1 from the Alfa 159 to the V6 of the Mercedes W11, Le Mans, Group B, DTM, WRC, Can-Am, NASCAR.
+- **Motorcycles**: Ducati Panigale V4 and 916, Yamaha R1, MT-07 and MT-09, BMW S 1000 RR and R 1250 GS, Honda CB750 Four and Gold Wing, Kawasaki H2, Hayabusa, Triumph, KTM, Harley-Davidson, Royal Enfield, Vespa.
+- **Electric cars**: Tesla, Porsche Taycan, Rimac Nevera, Ioniq 5 N, Lucid, the small Fiat, Renault and Mini. An electric motor has its own model in the core (`evKw`, `evNm`): full torque from standstill, constant power above, braking on lift-off, and the voice of gears, magnets and inverter.
 - **MotoGP**: 19 bikes from the first 990 cc four-strokes to the 850 of 2027. Ducati Desmosedici, Honda RC211V with five cylinders, RC212V and RC213V, Yamaha YZR-M1 in line and V4, Suzuki GSX-RR, Kawasaki ZX-RR, Aprilia Cube and RS-GP, KTM RC16. Each has its own gaps between the bangs, which is what makes a screamer scream and a big bang growl. On the road they have wheelie control, a quick or seamless gearbox and a launch at about 10,000 rpm.
 
 Bore, stroke, compression, rev limit, power and torque are the published figures. The numbers makers do not publish are found by a calibration program (`tools/fit-cars.mjs`) that runs each engine on the dyno until it gives the declared power and torque. On average it ends up within 0.7% of the power and 1% of the torque; the worst car is 4.9% off. Between those two points the curve is EAEngineSim's own.
@@ -44,6 +46,8 @@ Brake and gas are two equal pedals: the higher you press, the more you ask. Use 
 - Every car changes gear the way its kind of gearbox does. The times are typical of each kind, not measured car by car. A twin clutch takes 150 to 240 ms, a single-clutch robot 170 to 700, a racing sequential 60. An automatic with a torque converter slides from one gear to the next without letting go. By hand the foot lifts, the lever moves, the gas comes back: from a quarter of a second in a racing car to six tenths in a car of the Sixties.
 - The automatic mode watches your foot: a light one changes early, a heavy one near the red line, and under braking it goes down with a blip. − and + work in automatic too; after a few seconds it goes back to choosing by itself. A lower gear that would over-rev the engine waits until the car is slow enough.
 - Traction control lets the tyres slide just enough to pull at their best, instead of stopping the car.
+- Exhaust: factory, valves closed, valves open, or a straight pipe without catalyst, switched while the engine runs. The freer it is, the more it crackles on the overrun, between gears and after the blip of a downshift. In the library it is `eaes_set_exhaust()`.
+- TC switches the traction control off: the wheels spin and the engine runs up to its limiter. Standing still, brake and gas together make a burnout. The squeal of the tyres belongs to this page only (`tyres.js`, volume in the Road tab): the engine library makes engine sound and nothing else.
 - Launch control: standing still, brake and gas together, then release the brake. Or one tap on Launch and one on Go. Each car leaves in its own way: the speed of the engine depends on torque, weight, grip and driven wheels, from under 2,000 rpm for a diesel to about 10,000 for a MotoGP bike. Twin clutches and robots hold it electronically, a manual is held by foot and wavers a little, an automatic pushes against its own brakes. The stopwatch gives 0-100, 0-200 and 400 metres.
 - Choose tarmac, wet, gravel, grass or snow, the wind, the altitude, and drive in a tunnel.
 
@@ -98,7 +102,7 @@ The Road tab of the page is exactly this loop, with the numbers that go back and
 
 ![The 911 GT3 RS on the road: conditions on the left, the engine's answer on the right](media/road.png)
 
-The 623 cars and bikes are built in. For an engine of your own the data sheet is enough: `eaes_load_spec()` finds the rest.
+The 669 cars and bikes are built in. For an engine of your own the data sheet is enough: `eaes_load_spec()` finds the rest.
 
 One file to compile, no dependencies, three quality levels, from 4 to 40 engines on one core of a 2.6 GHz server. If you prefer recordings, the Sound tab exports WAV loops. Everything is in [SDK.md](SDK.md).
 

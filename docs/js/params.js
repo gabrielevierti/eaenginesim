@@ -100,11 +100,18 @@ export const SECTIONS = [
     ['cyclic', 'Cyclic variation', '×', 0, 2, 0.05, 'Differences from one bang to the next. At 0 it sounds synthetic.'],
   ]),
   S('ecu', 'Control unit', [
-    ['redline', 'Rev limit', 'rpm', 1500, 20000, 50, 'Highest speed.'],
+    ['redline', 'Rev limit', 'rpm', 1500, 28000, 50, 'Highest speed.'],
     { key: 'limiter', name: 'Limiter cuts', options: [[0, 'Gently'], [1, 'With a fast beat'], [2, 'With hard bangs']], help: 'Gently closes the air and holds the revs. The other two take the spark away in time: the third lets the mixture burn in the exhaust.' },
     ['limHz', 'Limiter, beats per second', 'Hz', 6, 30, 1, 'Few: wide beats, like an American V8. Many: a burst.'],
-    ['idle', 'Idle speed', 'rpm', 400, 5000, 10, 'Speed held with the throttle closed.'],
+    ['idle', 'Idle speed', 'rpm', 0, 5000, 10, 'Speed held with the throttle closed.'],
     { key: 'fuelCut', name: 'Overrun fuel cut', options: [[1, 'Yes'], [0, 'No, it pops']], help: 'Without it unburnt mixture pops in the hot exhaust.' },
+  ]),
+  S('ev', 'Electric motor', [
+    ['evKw', 'Peak power', 'kW', 0, 2000, 1, 'Above zero the car is electric and everything about cylinders is ignored.'],
+    ['evNm', 'Peak torque', 'Nm', 0, 4000, 1, 'Given from standstill, until the power is reached.'],
+    ['evPoles', 'Pole pairs', '', 1, 12, 1, 'They set the note of the magnets.'],
+    ['evTeeth', 'Teeth of the pinion', '', 8, 60, 1, 'They set the note of the reduction gear.'],
+    ['evPwm', 'Inverter frequency', 'Hz', 2000, 20000, 100, 'A faint hiss at low speed.'],
   ]),
   S('air', 'Air and vehicle', [
     ['ambT', 'Air temperature', 'K', 243, 323, 1, '293 K is 20 °C.'],

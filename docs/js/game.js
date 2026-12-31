@@ -15,7 +15,7 @@
 import { wasmBytes } from './audio.js';
 export { impulse } from './audio.js';
 import { CARS, carById } from './cars.js';
-import { toSpec } from './designer.js';
+import { toSpec, pipeWork } from './designer.js';
 import { LAYOUTS } from './layouts.js';
 import { toEngine, fromEngine } from './loop.js';
 export { stepWheels } from './loop.js';
@@ -58,7 +58,7 @@ export async function createEngine(ctx, what, { quality = 'auto' } = {}) {
 const Q = { auto: -1, high: 0, medium: 1, low: 2 };
 export class Engine {
   #node; #out = { rpm: 0, wheelTorque: 0, wheelInertia: 0, torque: 0, power: 0, clutchLock: 0, boost: 0, manifold: 1, exhaustTemp: 20, fuel: 0, air: 0, flame: 0, shake: 0, firing: 0, knock: 0, running: false, limiter: false, shifting: false, cpu: 0 };
-  #on = false; #cranking = 0; #drive = 0; #rpm = 0; #thr = 0; #names = null; #spec; #link = { ratio: 0, efficiency: 0.92 };      // drive: 0 against a load, 1 follows a speed, 2 whole car
+  #on = false; #cranking = 0; #drive = 0; #rpm = 0; #thr = 0; #names = null; #spec; #made = null; #link = { ratio: 0, efficiency: 0.92 };      // drive: 0 against a load, 1 follows a speed, 2 whole car
   constructor(ctx, spec, quality) {
     this.context = ctx; this.#spec = spec;
     this.#node = new AudioWorkletNode(ctx, 'eaenginesim', { numberOfInputs: 0, numberOfOutputs: 4, outputChannelCount: [2, 1, 1, 1], processorOptions: { wasm: bytes(), light: true } });
@@ -87,6 +87,8 @@ export class Engine {
   // ...or the engine turns by itself against a load (Nm at the crank, and the inertia it feels in kg m2)
   setLoad(nm, inertia = 0) { this.#drive = 0; this.#post({ t: 'set', v: { load: nm, loadJ: inertia } }); this.#mode(); }
 
+  // the exhaust: 'stock', 'shut', 'open' or 'straight' (no catalyst: louder, and it crackles). While it runs, too
+  exhaust(at) { const s = this.#spec, base = this.#made?.now === s ? this.#made.base : s, p = base.params; const now = { ...base, params: pipeWork(p, at, Math.PI / 4 * p.bore ** 2 * p.stroke * base.cyl.length / 1000) }; this.load(now); this.#made = { base, now }; }
   set(name, value) { this.#spec.params[name] = value; this.load(this.#spec); }
   mix({ exhaust = 1, intake = 0.7, mechanical = 0.45, boost = 1 } = {}) { this.#post({ t: 'mix', v: { ex: exhaust, in: intake, me: mechanical, bo: boost } }); }
   set quality(q) { this.#post({ t: 'quality', v: Q[q] ?? -1 }); }

@@ -24,9 +24,11 @@
   /* ignition: ignAuto 1 = best torque with knock control */ \
   X(ignAuto, 1) X(ca50, 8) X(advLow, 12) X(advMid, 28) X(advHigh, 34) X(advVac, 10) X(burnRate, 1) X(cyclic, 1) X(spread, 1) \
   /* control unit */ \
-  X(redline, 6800) X(limiter, 0) X(limHz, 18) X(idle, 850) X(pops, 0.2) X(fuelCut, 1) \
+  X(redline, 6800) X(limiter, 0) X(limHz, 18) X(idle, 850) X(pops, 0.2) X(loud, 1) X(fuelCut, 1) \
   /* mechanics */ \
   X(friction, 1) X(inertia, 0.12) \
+  /* electric motor: with evKw above zero there is no combustion engine at all. Peak power, peak torque, pole pairs, teeth of the pinion, switching frequency of the inverter */ \
+  X(evKw, 0) X(evNm, 0) X(evPoles, 4) X(evTeeth, 25) X(evPwm, 9000) \
   /* environment */ \
   X(ambT, 293) X(ambP, 1.013) \
   /* numerics */ \

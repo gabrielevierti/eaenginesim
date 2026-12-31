@@ -1,11 +1,12 @@
 import { T } from './text.js';
 import { LAYOUTS, layoutById, cylinders, crankPins, firingOrder, intervals, evenFire, balance } from './layouts.js';
-import { SIMPLE_DEFAULT, design, toSpec, release } from './designer.js';
+import { SIMPLE_DEFAULT, design, toSpec, release, PIPES } from './designer.js';
 import { CARS, CHECKED, carById } from './cars.js';
 import { SECTIONS, PARAM, PRESETS, LIVE, RETUNE } from './params.js';
 import { Audio, wasmBytes, wav, zip } from './audio.js';
 import { Panel } from './panel.js';
 import { Car, carFrom } from './car.js';
+import { Tyres } from './tyres.js';
 import { toEngine, fromEngine } from './loop.js';
 import { lines, waveMap, ring, color, fit } from './plots.js';
 
@@ -24,7 +25,7 @@ if (saved.data !== DATA) { if (saved.state) saved.state = renew(saved.state); ga
 let state = saved.state || carState(carById('porsche-911-gt3-rs'));
 let spec = toSpec(state), hist = [], future = [];
 const mix = Object.assign({ ex: 1, in: 0.7, me: 0.45, bo: 1, vol: 0.8, place: 'open', rev: 1 }, saved.mix);
-const road = Object.assign({ surface: 'asphalt', down: 60, wind: 0, height: 0, auto: true, tc: true, lc: true }, saved.road), down = c => Math.round(c.down * 0.6 * 55.56 * 55.56 / 9.81 / 20) * 20; if (!saved.road && state.car) road.down = down(carById(state.car));      // downforce in kg at 200 km/h, head wind in km/h, metres above the sea
+const road = Object.assign({ surface: 'asphalt', down: 60, wind: 0, height: 0, auto: true, tc: true, lc: true, tyres: 50 }, saved.road), down = c => Math.round(c.down * 0.6 * 55.56 * 55.56 / 9.81 / 20) * 20; if (!saved.road && state.car) road.down = down(carById(state.car));      // downforce in kg at 200 km/h, head wind in km/h, metres above the sea
 const t = (k, v = {}) => { let s = T[k] ?? k; if (typeof s === 'string') for (const n in v) s = s.replace(`{${n}}`, v[n]); return s; };
 const nf = (v, d = 0) => (Number.isFinite(v) && Math.abs(v) >= 0.5 * 10 ** -d ? v : 0).toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: true });
 const PSK = () => 1.34102;          // kW to hp
@@ -64,19 +65,21 @@ const push = () => { told = ''; if (pull || holdRpm) audio.post({ t: 'set', v: {
 // The page is a small game: the car, in neutral or in gear, says what it is doing, the engine answers with the torque for its wheels.
 const weather = () => ({ airTemperature: 20 - road.height * 0.0065, airPressure: 1.013 * Math.pow(1 - road.height / 44330, 5.255) }), answer = {};
 let told = '', around = null, aroundOf = null;                       // what the car needs to know about this engine
+const tyres = new Tyres();                                         // only for this page: the engine has no tyres
 function drive(dt) {
   const p = spec.params; if (aroundOf !== spec || (dyno && dyno.done && around.of !== dyno)) { const c = theCar(), top = dyno && dyno.done && best(dyno, 'power'), tq = dyno && dyno.done && best(dyno, 'torque'); aroundOf = spec; around = { of: dyno, ...carFrom(p, state.simple, { powerAt: top ? top.rpm : isStock() ? c.psAt : 0, torque: tq ? tq.torque : isStock() ? c.nm : 0, torqueAt: isStock() ? c.nmAt : tq ? tq.rpm : 0 }) }; }
   if (!car) car = new Car({ neutral: true }); Object.assign(car, around, { automatic: road.auto, traction: road.tc, launch: road.lc, cla: road.down * 9.81 / (0.6 * 55.56 * 55.56) });
   if (auto) { if (!wanted || !road.lc) auto = 0; else if (auto === 1) { gas = car.speed < 0.4 ? 1 : 0; brake = 1; } else { brake = 0; gas = 1; } if (!auto) gas = brake = 0; }      // the launch button holds both pedals for you
+  if (p.evKw > 0 && wanted && car.neutral && gas > 0.05 && !car.speed) car.to(1);                 // an electric car has no neutral to rev in
   const out = tele && link && audio.ctx ? fromEngine(k => tele[k], link, p.inertia, spec.cyl.length, answer) : answer;
-  car.step(dt, out, { brake, wind: road.wind / 3.6, surface: road.surface, throttle: gas, ...weather() }); const said = car.input(gas); link = toEngine(said); link.said = said;
+  car.step(dt, out, { brake, wind: road.wind / 3.6, surface: road.surface, throttle: gas, ...weather() }); if (road.tyres > 0 || tyres.told) { tyres.level = road.tyres / 100; if (audio.ctx) tyres.attach(audio); tyres.update(car, brake, road.surface); } const said = car.input(gas); link = toEngine(said); link.said = said;
   const sig = car.neutral && !car.speed ? [said.throttle, road.height, road.wind, crankT > 0, wanted].join() : ''; if (sig && sig === told) return; told = sig;      // standing in neutral there is nothing new to say
   audio.post({ t: 'set', v: { ...link.set, ignition: wanted ? 1 : 0, starter: crankT > 0 ? 1 : 0 } });
 }
 function onAudio(m) {
   if (m.t === 'tele') {
     const o = {}; audio.names.forEach((k, i) => (o[k] = m.T[i])); if (tele) for (const k of ['torque', 'power', 'egt', 'adv', 'lambda', 'boost']) o[k] = tele[k] + (o[k] - tele[k]) * 0.12; tele = o;
-    const was = running; running = o.running > 0.5 && o.rpm > 60; if (was && !running && wanted && !crankT) { wanted = false; say('stalled'); push(); drawStart(); }
+    const was = running; running = o.running > 0.5 && (o.rpm > 60 || spec.params.evKw > 0); if (was && !running && wanted && !crankT) { wanted = false; say('stalled'); push(); drawStart(); }
     load = m.load;
   } else if (m.t === 'quality') quality = m.q;
   else if (m.t === 'wave') { wave = { ...m, live: true }; paneLive(); }
@@ -154,8 +157,8 @@ function panel(rpm) {
 }
 let stripOf = '';
 function readouts() {
-  const L = $('launch'), k = auto === 2 || (car && car.start === 2) ? 2 : car && car.start === 1 ? 1 : 0, n = car ? (car.cvt ? 1 : car.ratios.length) : 6, cvt = !!(car && car.cvt), g = car && !car.neutral ? car.gear : 0, S = $('strip'), B = $('box'), put = (e, v) => { if (e.textContent !== v) e.textContent = v; };
-  L.dataset.s = k; put(L, k === 2 ? t(auto ? 'lcLift' : 'lcGone') : k === 1 ? t(auto ? 'lcGo' : 'lcBrake') : auto ? t('lcWait') : t('lcArm')); L.disabled = !road.lc || cvt; put(B, t(road.auto ? 'gbAuto' : 'gbMan')); press(B, !road.auto); B.disabled = cvt;
+  const L = $('launch'), k = auto === 2 || (car && car.start === 2) ? 2 : car && car.start === 1 ? 1 : 0, n = car ? (car.cvt ? 1 : car.ratios.length) : 6, cvt = !!(car && car.cvt), g = car && !car.neutral ? car.gear : 0, S = $('strip'), B = $('box'), C = $('tc'), put = (e, v) => { if (e.textContent !== v) e.textContent = v; };
+  L.dataset.s = k; put(L, k === 2 ? t(auto ? 'lcLift' : 'lcGone') : k === 1 ? t(auto ? 'lcGo' : 'lcBrake') : auto ? t('lcWait') : t('lcArm')); L.disabled = !road.lc || cvt || !!state.simple.ev; put(B, t(road.auto ? 'gbAuto' : 'gbMan')); press(B, !road.auto); B.disabled = cvt || !!state.simple.ev; put(C, road.tc ? 'TC' : 'TC off'); press(C, !road.tc); C.setAttribute('aria-label', t('tcLab'));
   // one lever for everything: N, then the gears
   const key = n + '|' + cvt; if (stripOf !== key) { stripOf = key; S.replaceChildren(...['N', ...(cvt ? ['D'] : Array.from({ length: n }, (_, i) => String(i + 1)))].map((x, i) => { const b = el('button', { type: 'button', data: { g: i } }, x); tap(b, () => toGear(i)); return b; })); }
   [...S.children].forEach((b, i) => { press(b, i === g); b.classList.toggle('next', !!(car && car.want && car.want !== g && car.want === i)); });
@@ -185,7 +188,7 @@ function tap(b, f) { let last = -1e9; b.addEventListener('pointerdown', e => { i
     p.addEventListener('pointerdown', e => { p.setPointerCapture(e.pointerId); if (wanted && audio.ctx && audio.ctx.state !== 'running') audio.ctx.resume(); auto = 0; at(e); if (!wanted) say('hintStart'); e.preventDefault(); }); p.addEventListener('pointermove', e => { if (p.hasPointerCapture(e.pointerId)) at(e); });
     const up = () => set(0); for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) p.addEventListener(n, up); p.addEventListener('contextmenu', e => e.preventDefault());
   }
-  tap($('launch'), launch); tap($('gUp'), () => shift(1)); tap($('gDown'), () => shift(-1)); tap($('box'), () => setBox(!road.auto));
+  tap($('launch'), launch); tap($('gUp'), () => shift(1)); tap($('gDown'), () => shift(-1)); tap($('box'), () => setBox(!road.auto)); tap($('tc'), () => { road.tc = !road.tc; save(); say(road.tc ? 'tcOn' : 'tcOff'); if (tab === 'road') build(); });
   for (const n of ['touchstart', 'touchmove']) $('dash').addEventListener(n, e => { if (e.cancelable && !e.target.closest('#start')) e.preventDefault(); }, { passive: false });      // no zoom and no scroll with two thumbs on the pedals
   for (const n of ['gesturestart', 'contextmenu', 'selectstart']) $('dash').addEventListener(n, e => e.preventDefault());
   $('start').onclick = startStop;
@@ -218,7 +221,8 @@ function buildSimple() {
   function choiceNow(items, get, set, cls) { const b0 = binds.length, b = choice(items, get, set, cls), mine = binds.splice(b0); lays.sync = () => mine.forEach(f => f()); return b; }
   const boost = Q(null, null, val(t('qBoost'), () => nf(s().boost, 2) + ' bar'), slider({ min: 0.2, max: 2.5, step: 0.05, get: () => s().boost, set: (v, c) => setS('boost', +v.toFixed(2), c) })); binds.push(() => (boost.hidden = s().air === 'na'));
   const note = el('div', { className: 'bar' }, el('p', { className: 'note', style: 'margin:0' }), el('button', { className: 'btn', on: { click: () => change(q => (q.over = {})) } }, t('customReset'))); binds.push(() => { const n = Object.keys(state.over).length; note.hidden = !n; note.firstChild.textContent = t(n === 1 ? 'custom1' : 'custom', { n }); });
-  box.replaceChildren(carBar(),
+  if (state.simple.ev) { box.replaceChildren(carBar(), el('p', { className: 'note' }, t('evNote'))); return; }
+  box.replaceChildren(carBar(), pipeBar(),
     Q(t('qLayout'), t('qLayoutS'), famBox, lays),
     Q(null, null, val(t('qCc'), () => (s().cc < 1000 ? nf(s().cc) + ' cm³' : nf(s().cc / 1000, s().cc % 100 ? 2 : 1) + ' L')), slider({ min: 50, max: 9000, log: true, get: () => s().cc, set: (v, c) => setS('cc', ccNice(v), c) })),
     Q(null, null, val(t('qStyle'), () => nf(spec.params.redline) + ' ' + t('rpm')), (() => { const p = el('p', { className: 'sub' }); binds.push(() => (p.textContent = t('styles')[Math.min(4, Math.floor(s().style * 4.99))])); return p; })(), slider({ min: 0, max: 1, step: 0.01, get: () => s().style, set: (v, c) => setS('style', v, c) }), el('div', { className: 'ends' }, el('span', {}, t('calm')), el('span', {}, t('wild')))),
@@ -244,6 +248,8 @@ let matched = null;
 // a real car: which one, what the maker declares, what comes out here
 const at = (rpm, k) => { const d = dyno; if (!d || !d.done) return null; const q = d.p.map((p, i) => [d.x[i], p && p[k]]).filter(([, v]) => v != null); for (let i = 1; i < q.length; i++) if (q[i][0] >= rpm) { const [x0, a] = q[i - 1], [x1, b] = q[i]; return a + (b - a) * (rpm - x0) / (x1 - x0); } return q.length ? q[q.length - 1][1] : null; };
 const plateau = c => (c.nmTo > c.nmAt ? c.nmAt * 0.4 + c.nmTo * 0.6 : c.nmAt), psOut = v => v * 0.98632;
+// the exhaust can be opened while the engine runs
+const pipeBar = () => el('div', { className: 'q' }, el('h2', {}, t('qPipe')), el('p', { className: 'sub' }, t('qPipeS')), choice(PIPES.map(p => [p, t('pipe_' + p)]), () => state.pipe || 'stock', v => change(s => { if (v === 'stock') delete s.pipe; else s.pipe = v; })));
 function carBar() {
   const box = el('div', { className: 'car' }); binds.push(() => {
     const c = theCar(); if (!c) { box.replaceChildren(el('button', { className: 'btn go', on: { click: showCars } }, t('pickCar')), el('p', { className: 'sub' }, t('carSub', { n: CARS.length }))); return; }
@@ -257,14 +263,14 @@ const norm = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase
 function showCars() {
   const find = el('input', { className: 'find', type: 'search', placeholder: t('carFind'), 'aria-label': t('carFindL') }), make = el('select', { className: 'find', 'aria-label': t('carMake') }), out = el('div'), chips = el('div', { className: 'opts' });
   const draw = () => {
-    const inCls = CARS.filter(c => !carCls || c.cls === carCls), count = {}; inCls.forEach(c => { count[c.brand] = (count[c.brand] || 0) + 1; });
+    const inCls = CARS.filter(c => !carCls || (carCls === 'ev' ? c.ev : c.cls === carCls)), count = {}; inCls.forEach(c => { count[c.brand] = (count[c.brand] || 0) + 1; });
     const all = Object.keys(count).sort(byName); if (carBrand && !count[carBrand]) all.push(carBrand);
     make.replaceChildren(el('option', { value: '' }, `${t('carMakes')} (${inCls.length})`), ...all.map(b => el('option', { value: b }, `${b} (${count[b] || 0})`))); make.value = carBrand;
     const q = norm(find.value).split(/\s+/).filter(Boolean), list = inCls.filter(c => (!carBrand || c.brand === carBrand) && q.every(w => norm(`${carName(c)} ${c.year} ${c.layout.name} ${c.id} ${ALIAS[c.brand] || ''}`).includes(w))), brands = [...new Set(list.map(c => c.brand))].sort(byName);
     [...chips.children].forEach(b => press(b, b.dataset.v === carCls));
-    out.replaceChildren(...(list.length ? brands.flatMap(b => [el('h3', {}, b), el('div', { className: 'list' }, list.filter(c => c.brand === b).sort((x, y) => byName(x.model, y.model)).map(c => el('div', {}, el('button', { 'aria-current': state.car === c.id, on: { click: () => { dlg.close(); open(carState(c)); $('stage').scrollIntoView({ block: 'nearest' }); } } }, c.model, el('small', {}, `${c.layout.name}, ${nf(c.cc / 1000, c.cc < 950 ? 2 : 1)} L, ${nf(psOut(c.ps))} ${t('pow')}, ${c.year}`)))))]) : [el('p', { className: 'note' }, t('carNone'))]));
+    out.replaceChildren(...(list.length ? brands.flatMap(b => [el('h3', {}, b), el('div', { className: 'list' }, list.filter(c => c.brand === b).sort((x, y) => byName(x.model, y.model)).map(c => el('div', {}, el('button', { 'aria-current': state.car === c.id, on: { click: () => { dlg.close(); open({ ...carState(c), pipe: state.pipe }); $('stage').scrollIntoView({ block: 'nearest' }); } } }, c.model, el('small', {}, `${c.layout.name}, ${c.ev ? '' : nf(c.cc / 1000, c.cc < 950 ? 2 : 1) + ' L, '}${nf(psOut(c.ps))} ${t('pow')}, ${c.year}`)))))]) : [el('p', { className: 'note' }, t('carNone'))]));
   };
-  [['', 'cAll'], ['s', 'cS'], ['p', 'cP'], ['d', 'cD'], ['c', 'cC'], ['r', 'cR'], ['m', 'cM']].forEach(([v, k]) => chips.append(el('button', { className: 'opt', data: { v }, on: { click: () => { carCls = v; draw(); dlg.scrollTop = 0; } } }, t(k))));
+  [['', 'cAll'], ['s', 'cS'], ['p', 'cP'], ['d', 'cD'], ['c', 'cC'], ['r', 'cR'], ['m', 'cM'], ['b', 'cB'], ['ev', 'cE']].forEach(([v, k]) => chips.append(el('button', { className: 'opt', data: { v }, on: { click: () => { carCls = v; draw(); dlg.scrollTop = 0; } } }, t(k))));
   find.addEventListener('input', () => { draw(); dlg.scrollTop = 0; }); make.addEventListener('change', () => { carBrand = make.value; draw(); dlg.scrollTop = 0; }); draw();
   dlg.replaceChildren(el('div', { className: 'dhead' }, el('h2', {}, t('pickCar')), el('button', { className: 'btn', on: { click: () => dlg.close() } }, t('close')), el('div', { className: 'pick' }, find, make), chips), out, el('p', { className: 'note', style: 'margin-top:18px' }, t('carNote', { n: CHECKED.size }))); if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0;
 }
@@ -293,7 +299,7 @@ function buildExpert() {
   });
   const filter = () => { query = find.value.trim().toLowerCase(); secEls.forEach(d => { let n = 0; d.rows.forEach(r => { const ok = !query || r.find.includes(query); r.hidden = !ok; n += ok; }); d.hidden = !n; d.open = query ? n > 0 : openSec.has(d.id0); }); }; find.addEventListener('input', filter);
   const reset = el('button', { className: 'btn', on: { click: () => change(q => (q.over = {})) } }, t('customReset')); binds.push(() => (reset.hidden = !Object.keys(state.over).length));
-  secs.append(...secEls); box.replaceChildren(carBar(), find, secs, el('div', { className: 'bar' }, reset)); if (query) filter();
+  if (state.simple.ev) { box.replaceChildren(carBar(), el('p', { className: 'note' }, t('evNote'))); return; } secs.append(...secEls); box.replaceChildren(carBar(), pipeBar(), find, secs, el('div', { className: 'bar' }, reset)); if (query) filter();
 }
 function customLayout() {
   const box = el('div', { className: 'par' }); let d = null;
@@ -312,7 +318,7 @@ function customLayout() {
 }
 
 // ---------------------------------------------------------------- advice
-function advise() {
+function advise() { if (state.simple.ev) { $('advice').replaceChildren(); return; }
   const p = spec.params, d = dyno, out = [], q = d.p.filter(Boolean), a = best(d, 'power'); if (!a || !q.length) return; const top = q[q.length - 1], add = (sev, txt, ...fix) => out.push([sev, txt, fix]), over = (k, v) => () => change(s => (s.over[k] = v)), rnd = (k, v) => { const P = PARAM[k]; return Math.min(P.max, Math.max(P.min, +(Math.round(v / P.step) * P.step).toFixed(4))); };
   const hi = q.filter(x => x.rpm > p.redline * 0.35), kn = hi.reduce((s, x) => s + x.retard, 0) / Math.max(hi.length, 1);
   if (kn > 7 && p.fuel !== 2) add(kn > 14 ? 2 : 1, t('aKnock', { v: nf(kn) }), p.fuel === 0 ? [t('aKnockF'), () => change(s => { release(s.simple, 'fuel', 'e85'); s.simple.fuel = 'e85'; delete s.over.fuel; })] : null, p.forced && kn > 12 ? [t('aKnockB'), () => change(s => { release(s.simple, 'boost'); s.simple.boost = Math.max(0.2, +(p.boost * 0.75).toFixed(2)); delete s.over.boost; })] : [t('aKnockC'), over('cr', rnd('cr', p.cr - 1))]);
@@ -361,7 +367,7 @@ function roadPane(P) {
   const group = (items, get, set) => { const b = el('div', { className: 'opts', style: 'margin:0 0 12px' }); items.forEach(([v, n]) => { const x = el('button', { className: 'opt', on: { click: () => { set(v); save(); [...b.children].forEach(q => press(q, q === x)); } } }, n); press(x, get() === v); b.append(x); }); return b; }, h = k => el('div', { className: 'plot' }, el('h3', {}, t(k)));
   const sl = (k, lab, min, max, step, unit) => { const o = el('output', {}, `${nf(road[k])} ${unit}`), i = el('input', { type: 'range', min, max, step, value: road[k], 'aria-label': lab }), p = () => i.style.setProperty('--p', (i.value - min) / (max - min) * 100 + '%'); p(); i.addEventListener('input', () => { road[k] = +i.value; o.textContent = `${nf(road[k])} ${unit}`; p(); later('save', save, 400); }); return [el('span', {}, lab), i, o]; };
   P.replaceChildren(el('div', { className: 'stops', id: 'rdStops' }), el('div', { className: 'two' },
-    el('div', {}, h('rdGround'), group(['asphalt', 'wet', 'gravel', 'grass', 'snow'].map(k => [k, t('rd_' + k)]), () => road.surface, v => (road.surface = v)), h('rdAir'), el('div', { className: 'mix road' }, ...sl('down', t('rdDown'), 0, 1200, 20, 'kg'), ...sl('wind', t('rdWind'), -80, 80, 5, 'km/h'), ...sl('height', t('rdHeight'), 0, 3000, 100, 'm')), h('rdHelp'), group([[true, t('rdAuto')], [false, t('rdMan')]], () => road.auto, v => (road.auto = v)), group([[true, t('rdTc')], [false, t('rdNoTc')]], () => road.tc, v => (road.tc = v)), group([[true, 'Launch control'], [false, t('rdNoLc')]], () => road.lc, v => (road.lc = v)), el('p', { className: 'note', id: 'rdBox' }), h('sPlace'), group([['open', t('pOpen')], ['tunnel', t('pTunnel')], ['garage', t('pGarage')]], () => mix.place, v => { mix.place = v; audio.setPlace(v); }), el('div', { className: 'bar' }, el('button', { className: 'btn go', on: { click: async () => { if (!wanted) await startStop(); lever(() => { if (car.neutral) car.up(); }); } } }, t('rdGo')))),
+    el('div', {}, h('rdGround'), group(['asphalt', 'wet', 'gravel', 'grass', 'snow'].map(k => [k, t('rd_' + k)]), () => road.surface, v => (road.surface = v)), h('rdAir'), el('div', { className: 'mix road' }, ...sl('down', t('rdDown'), 0, 1200, 20, 'kg'), ...sl('wind', t('rdWind'), -80, 80, 5, 'km/h'), ...sl('height', t('rdHeight'), 0, 3000, 100, 'm'), ...sl('tyres', t('rdTyres'), 0, 100, 5, '%')), h('rdHelp'), group([[true, t('rdAuto')], [false, t('rdMan')]], () => road.auto, v => (road.auto = v)), group([[true, t('rdTc')], [false, t('rdNoTc')]], () => road.tc, v => (road.tc = v)), group([[true, 'Launch control'], [false, t('rdNoLc')]], () => road.lc, v => (road.lc = v)), el('p', { className: 'note', id: 'rdBox' }), h('sPlace'), group([['open', t('pOpen')], ['tunnel', t('pTunnel')], ['garage', t('pGarage')]], () => mix.place, v => { mix.place = v; audio.setPlace(v); }), el('div', { className: 'bar' }, el('button', { className: 'btn go', on: { click: async () => { if (!wanted) await startStop(); lever(() => { if (car.neutral) car.up(); }); } } }, t('rdGo')))),
     el('div', {}, h('rdSays'), el('table', { id: 'rdIn' }), el('div', { className: 'plot', style: 'margin-top:16px' }, el('h3', {}, t('rdAnswers'))), el('table', { id: 'rdOut' }), el('p', { className: 'note' }, t('rdNote')))));
   roadLive();
 }
@@ -409,7 +415,7 @@ async function deliver(name, data, type) { const blob = data instanceof Blob ? d
 async function record() { if (!recOn) { if (!wanted) await startStop(); audio.post({ t: 'rec', on: true }); } else audio.post({ t: 'rec', on: false }); recOn = !recOn; const b = $('rec'); if (b) b.textContent = t(recOn ? 'sRecStop' : 'sRec'); }
 function loops() { const red = spec.params.redline, lo = Math.max(900, Math.round(spec.params.idle / 50) * 50); loopFiles = []; $('loopGo').disabled = true; worker(0).postMessage({ t: 'loops', id: ++job, spec: { params: spec.params, cyl: spec.cyl }, rpms: Array.from({ length: 8 }, (_, i) => Math.round(lo * Math.pow(red / lo, i / 7) / 50) * 50), mix }); if (dyno && !dyno.done) later('dyno', runDyno, 100); }
 const enc = s => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(s)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const pack = () => 'e-' + enc(isStock() && !state.name ? { c: state.car } : { n: engineName(), s: state.simple, o: state.over, c: state.car });
+const pack = () => 'e-' + enc(isStock() && !state.name ? { c: state.car, e: state.pipe } : { e: state.pipe, n: engineName(), s: state.simple, o: state.over, c: state.car });
 // the text file read by eaes_load_text() in the C library and by the web module
 const engineText = () => `# ${engineName()}\n# EAEngineSim engine file\n${spec.cyl.map(c => `cyl ${c.bank} ${+c.fire.toFixed(3)} ${c.line} ${c.group}`).join('\n')}\n${Object.entries(spec.params).map(([k, v]) => `${k} ${v}`).join('\n')}\n`;
 function showGame() {
@@ -422,10 +428,10 @@ function showGame() {
 function unpack(txt) {
   let s = String(txt).trim(); const h = s.lastIndexOf('e-'); let o;
   if (s.startsWith('{')) o = JSON.parse(s); else { if (h < 0) throw 0; o = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.slice(s.lastIndexOf('#') + 1).replace(/^e-/, '').replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)))); }
-  if (o && o.c && !o.s && carById(o.c)) return carState(carById(o.c));
-  if (!o || !o.s) throw 0; const simple = { ...SIMPLE_DEFAULT }, src = o.s; simple.layout = layoutById(src.layout).id; simple.cc = Math.min(20000, Math.max(30, +src.cc || 1600)); simple.style = Math.min(1, Math.max(0, +src.style || 0)); simple.boost = Math.min(3, Math.max(0.1, +src.boost || 0.8)); simple.heads = src.heads === 2 ? 2 : 4; if (['na', 'turbo', 'super'].includes(src.air)) simple.air = src.air; if (['quiet', 'sport', 'open'].includes(src.exhaust)) simple.exhaust = src.exhaust; if (['mid', 'rear'].includes(src.place)) simple.place = src.place; if (['rwd', 'fwd', 'awd'].includes(src.drive)) simple.drive = src.drive; if (src.cvt) simple.cvt = 1; if (['dct', 'auto', 'amt', 'seq', 'manual'].includes(src.box)) simple.box = src.box; if (+src.front) simple.front = Math.min(0.75, Math.max(0.25, +src.front)); if (+src.grip) simple.grip = Math.min(2, Math.max(0.5, +src.grip)); if (['petrol', 'e85', 'diesel', 'methanol'].includes(src.fuel)) simple.fuel = src.fuel;
+  const pipe = o && PIPES.includes(o.e) ? { pipe: o.e } : {}; if (o && o.c && !o.s && carById(o.c)) return { ...carState(carById(o.c)), ...pipe };
+  if (!o || !o.s) throw 0; const simple = { ...SIMPLE_DEFAULT }, src = o.s; simple.layout = layoutById(src.layout).id; simple.cc = Math.min(20000, Math.max(30, +src.cc || 1600)); simple.style = Math.min(1, Math.max(0, +src.style || 0)); simple.boost = Math.min(3, Math.max(0.1, +src.boost || 0.8)); simple.heads = src.heads === 2 ? 2 : 4; if (['na', 'turbo', 'super'].includes(src.air)) simple.air = src.air; if (['quiet', 'sport', 'open'].includes(src.exhaust)) simple.exhaust = src.exhaust; if (['mid', 'rear'].includes(src.place)) simple.place = src.place; if (['rwd', 'fwd', 'awd'].includes(src.drive)) simple.drive = src.drive; if (src.cvt) simple.cvt = 1; if (src.bike) simple.bike = 1; if (src.ev) simple.ev = 1; if (['dct', 'auto', 'amt', 'seq', 'manual'].includes(src.box)) simple.box = src.box; if (+src.front) simple.front = Math.min(0.75, Math.max(0.25, +src.front)); if (+src.grip) simple.grip = Math.min(2, Math.max(0.5, +src.grip)); if (['petrol', 'e85', 'diesel', 'methanol'].includes(src.fuel)) simple.fuel = src.fuel;
   const c = src.custom; if (c && ['I', 'V', 'B'].includes(c.kind) && c.n >= 1 && c.n <= 16 && Array.isArray(c.fire) && c.fire.length === c.n) simple.custom = { kind: c.kind, n: c.n | 0, v: +c.v || 0, fire: c.fire.map(x => ((+x || 0) % 720 + 720) % 720) };
-  const safe = src => { const out = {}; for (const k in src || {}) { const p = PARAM[k], v = +src[k]; if (p && Number.isFinite(v)) out[k] = p.options ? (p.options.some(q => q[0] === v) ? v : p.options[0][0]) : Math.min(p.max, Math.max(p.min, v)); } return out; }, over = safe(o.o); if (src.fix) { simple.fix = safe(src.fix); if (+src.fix.gears) simple.fix.gears = Math.min(8, Math.max(4, Math.round(+src.fix.gears))); } if (+src.top) simple.top = Math.min(600, Math.max(30, +src.top)); return { name: String(o.n || '').slice(0, 40), simple, over, preset: null, car: carById(o.c) ? o.c : undefined };
+  const safe = src => { const out = {}; for (const k in src || {}) { const p = PARAM[k], v = +src[k]; if (p && Number.isFinite(v)) out[k] = p.options ? (p.options.some(q => q[0] === v) ? v : p.options[0][0]) : Math.min(p.max, Math.max(p.min, v)); } return out; }, over = safe(o.o); if (src.fix) { simple.fix = safe(src.fix); if (+src.fix.gears) simple.fix.gears = Math.min(8, Math.max(4, Math.round(+src.fix.gears))); } if (+src.top) simple.top = Math.min(600, Math.max(30, +src.top)); return { name: String(o.n || '').slice(0, 40), simple, over, preset: null, car: carById(o.c) ? o.c : undefined, ...pipe };
 }
 const open = s => { const c = s.car && carById(s.car); if (c) road.down = down(c); car = null; link = null; pull = null; auto = 0; brakeTo = gasTo = 0; fresh = true; change(() => { state = s; }); build(); };
 const dlg = $('dlg'); dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });

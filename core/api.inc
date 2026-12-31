@@ -73,6 +73,7 @@ struct eaes_engine {
   std::atomic<float> in[11]; float eff, ratio;
   std::mutex guard;                                  // held only while an engine is swapped
   // starting sequence, loudness, resampling between the simulation and the output
+  int pipeAt; float pipeWas[9];                      // the exhaust as it left the factory, while another one is on
   int crank, dead; float level, peak, gain, volume, best, lp[5]; float hist[5][4]; int phase;
   float late[5][64], gains[64]; double gainSum; int lateAt;      // the output waits for 64 samples, so that the volume can go down before a peak and not on it
   // published for the game thread
@@ -82,6 +83,7 @@ struct eaes_engine {
 static void s_build(eaes_engine* s, int keep) {
   s->quality = s->wantQuality; s->div = s->quality <= 0 ? 1 : s->quality == 1 ? 2 : 3;
   s->e.P[P_cellMm] = s->quality <= 0 ? 32.0f : s->quality == 1 ? 62.0f : 95.0f;
+  if (!keep) s->pipeAt = 0;
   s->e.build(s->rate / s->div, keep); if (!keep) s->best = s->e.loudest;
   for (auto& h : s->hist) for (float& x : h) x = 0; s->phase = 0;
 }
@@ -240,7 +242,7 @@ template <class F> static void s_process(eaes_engine* s, int frames, F put) {
       float x = f_max(f_abs(y[0] + y[2] + y[3] + y[4]), f_abs(y[1] + y[2] + y[3] + y[4])) + 0.02f; s->level += (x - s->level) * (x > s->level ? up : dn);
       // a single crack several times louder than the rest would push everything else down: round it off, as an ear or a microphone does
       const float over = x / (s->level * 2.6f), q4 = over * over * over * over, round = q4 > 0.004f ? 1 / f_sqrt(f_sqrt(1 + q4)) : 1, xr = x * round; s->peak = xr > s->peak ? xr : s->peak * rel;
-      if (!(i & 15)) { s->best = f_max(s->best * (1 - 0.4f / s->rate), s->level); s->gain = 0.56f / f_sqrt(s->level * s->best); }
+      if (!(i & 15)) { s->best = f_max(s->best * (1 - 0.4f / s->rate), s->level); s->gain = 0.56f * s->e.P[P_loud] / f_sqrt(s->level * s->best); }
       const int z = s->lateAt, o = s->lateAt = (z + 1) & 63; const float want = f_min(s->gain, 0.86f / s->peak); s->gainSum += (double)want - s->gains[z]; s->gains[z] = want; for (int c = 0; c < 5; c++) s->late[c][z] = y[c] * round;
       const float g = (float)(s->gainSum * (1.0 / 64)) * s->volume; put(at + i, s->late[0][o] * g, s->late[1][o] * g, s->late[2][o] * g, s->late[3][o] * g, s->late[4][o] * g);
       s->volume += ((s->on || s->e.omega > 3 ? 1.0f : 0.0f) - s->volume) * 0.002f;
@@ -264,6 +266,16 @@ void eaes_get_state(const eaes_engine* s, eaes_state* o) {
   o->rpm = s->st[0]; o->torque_nm = s->st[1]; o->power_kw = s->st[2]; o->boost_bar = s->st[3]; o->manifold_bar = s->st[4]; o->exhaust_temp_c = s->st[5]; o->flame = s->st[6]; o->redline = s->st[7]; o->idle = s->st[8]; o->running = s->si[0]; o->limiter = s->si[1];
 }
 int eaes_set_param(eaes_engine* s, const char* n, float v) { int i = paramIndex(n); if (i < 0) return 0; std::lock_guard<std::mutex> l(s->guard); s->e.P[i] = v; s_build(s, 1); return 1; }
+// 0 as the factory made it, 1 valves shut, 2 valves open, 3 straight pipe without catalyst. The same as pipeWork() in docs/js/designer.js
+int eaes_set_exhaust(eaes_engine* s, int at) {
+  if (at < 0 || at > 3) return 0; std::lock_guard<std::mutex> l(s->guard); float* P = s->e.P; static const int K[9] = {P_mufVol, P_mufAbs, P_mufType, P_cat, P_edge, P_pops, P_loud, P_fuelCut, P_tailDia};
+  for (int i = 0; i < 9; i++) if (s->pipeAt) P[K[i]] = s->pipeWas[i]; else s->pipeWas[i] = P[K[i]];
+  const float can = 2 * f_sqrt(PI / 4 * P[P_bore] * P[P_bore] * P[P_stroke] * P[P_ncyl] / 1000 / 2000); const int oil = P[P_fuel] > 1.5f && P[P_fuel] < 2.5f; const float up = P[P_mufType] > 0.5f ? 1.7f : 1;
+  if (at == 1) { P[P_mufVol] = f_max(P[P_mufVol], can) * 1.5f; P[P_mufAbs] = f_min(0.75f, P[P_mufAbs] + 0.35f); P[P_edge] *= 0.8f; P[P_pops] *= 0.2f; P[P_loud] = 0.55f; }
+  if (at == 2) { P[P_mufVol] *= 0.45f; P[P_mufAbs] *= 0.4f; P[P_mufType] = 0; P[P_edge] = f_min(P[P_edge] * 1.15f, 2); P[P_pops] = oil ? 0 : f_max(P[P_pops], 0.8f); P[P_loud] = 1.12f * up; }
+  if (at == 3) { P[P_mufVol] = 0; P[P_mufAbs] = 0.04f; P[P_mufType] = 0; P[P_cat] = 0; P[P_edge] = f_min(P[P_edge] * 1.3f, 2); P[P_pops] = oil ? 0 : 1.3f; P[P_loud] = 1.3f * up; }
+  s_build(s, 1); s->pipeAt = at; return 1;
+}
 float eaes_get_param(const eaes_engine* s, const char* n) { int i = paramIndex(n); return i < 0 ? 0.0f : s->e.P[i]; }
 float eaes_measure_torque(eaes_engine* s, float rpm) {
   // a copy, so that the sound of the running engine is not disturbed

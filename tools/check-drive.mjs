@@ -22,7 +22,7 @@ export function drive(c) {
 }
 const list = (only.length ? CARS.filter(c => only.includes(c.id)) : CARS).filter((_, i) => i % part[1] === part[0]);
 for (const c of list) {
-  const r = drive(c), wrong = r.stuck || !r.running || r.worst > (r.box === 'manual' ? 2 : 1) * r.shift + 0.3 || r.high > 1.09 || (!c.simple.cvt && !r.launched); if (wrong) bad++;
+  const r = drive(c), wrong = r.stuck || !r.running || r.worst > (r.box === 'manual' ? 2 : 1) * r.shift + 0.3 || r.high > 1.09 || (!c.simple.cvt && !c.ev && !r.launched); if (wrong) bad++;
   console.log(`${wrong ? 'CHECK ' : '      '}${c.id.padEnd(32)} 0-100 ${r.t100 ? r.t100.toFixed(1).padStart(5) : '    -'} s   clutch open ${r.worst.toFixed(2)} s ${r.when.padEnd(20)} ${r.box.padEnd(6)} ${(r.shift * 1000).toFixed(0).padStart(3)} ms  leaves at ${String(Math.round(r.at || 0)).padStart(5)}   revs ${(r.high * 100).toFixed(0)}%${r.stuck ? '  did not finish' : ''}${r.running ? '' : '  stalled'}`);
 }
 console.log(`${list.length} cars, ${bad} to check`); process.exit(bad ? 1 : 0);

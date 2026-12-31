@@ -72,14 +72,14 @@ static void design(const Spec& s, float* P) {
   set(P_priLen, dRound(four && lines == 1 ? priLen * 0.62f : priLen, 5)); set(P_priDia, dRound(priD, 0.5f)); set(P_priTaper, 1); set(P_priUneven, s.lay.uneven > 0 && c < 0.7f ? s.lay.uneven : 0); set(P_secLen, dRound(priLen * 0.55f, 5)); set(P_secDia, dRound(priD * 1.22f, 0.5f));
   set(P_colLen, dRound(f_clamp(260 + 520 * litre, 150, 1000) * (open ? f_clamp(0.75f / pl[0], 0.5f, 1) * pl[0] : pl[0]), 10)); set(P_colDia, dRound(pipe, 0.5f)); set(P_cat, open || (c > 0.8f && !known) ? 0 : 1);
   set(P_midLen, dRound(f_clamp(220 + 760 * litre, 150, 1600) * (open ? f_clamp(0.6f / pl[1], 0.4f, 1) * pl[1] : pl[1]), 10));
-  set(P_mufVol, open ? 0 : dRound(f_clamp((quiet ? 11 : 4) * f_sqrt(s.cc / 2000), 0.3f, 22), 0.1f)); set(P_mufType, quiet ? 1 : 0); set(P_mufAbs, open ? 0.06f : quiet ? 0.6f : 0.2f);
+  set(P_mufVol, open ? 0 : dRound(f_clamp((quiet ? 11 : 4) * f_sqrt(s.cc / 2000), 0.3f, 22), 0.1f)); set(P_mufType, quiet && !diesel ? 1 : 0); set(P_mufAbs, open ? 0.06f : quiet ? 0.6f : 0.2f);
   set(P_tailLen, dRound(f_clamp(300 * litre, 120, 500) * (open ? 0.8f : 1) * pl[2], 10)); set(P_pipeGap, s.place == 2 ? 0.12f : 0.4f); set(P_tailDia, dRound(pipe * (quiet ? 0.86f : 0.98f), 0.5f)); set(P_tailTaper, open && c > 0.6f ? 1.25f : 1);
   const float comp = 10.7f * f_sqrt(flow);
   set(P_forced, (float)s.air); set(P_boost, dRound(b > 0 ? b : 0.8f, 0.05f)); set(P_boostTop, 0); set(P_boostFrom, 0.55f); set(P_compDia, dRound(f_clamp(comp, 26, 110), 0.5f)); set(P_turbArea, dRound(f_clamp(flow * 0.13f, 0.4f, 40), 0.1f)); set(P_turboJ, dRound(f_clamp(2.8f * f_pow(comp / 54, 4.5f), 0.1f, 90), 0.05f)); set(P_icEff, 0.75f);
   set(P_scRatio, 2.36f); set(P_scDisp, dRound(s.cc / 1000 * 0.246f * (1 + b), 0.01f)); set(P_scKind, 1); set(P_bov, open ? 2 : 1); set(P_antilag, 0);
   set(P_fuel, (float)s.fuel); set(P_ron, c > 0.75f ? 102 : c > 0.3f ? 98 : 95); set(P_lamIdle, 1); set(P_lamPart, 1); set(P_lamFull, turbo ? 0.84f : 0.88f);
   set(P_ignAuto, 1); set(P_ca50, 8); set(P_advLow, 12); set(P_advMid, 28); set(P_advHigh, 34); set(P_advVac, 10); set(P_burnRate, h2 ? 1.08f : dRound(1 - 0.06f * c, 0.01f)); set(P_cyclic, 1);
-  set(P_redline, red); set(P_limiter, quiet || diesel ? 0 : open ? 2 : 1); set(P_limHz, open && !quiet && !diesel ? 11 : 18); set(P_idle, s.idle > 0 ? s.idle : dRound(f_clamp(680 + 200 * c + 700 * small + f_max(0, dur + (h2 ? 8 : 0) - 208) * 7 + 1700 * race * race * race, 600, 4500), 10)); set(P_pops, quiet || diesel ? 0 : dRound(0.15f + 0.6f * c, 0.05f)); set(P_fuelCut, 1);
+  set(P_loud, 1); set(P_redline, red); set(P_limiter, quiet || diesel ? 0 : open ? 2 : 1); set(P_limHz, open && !quiet && !diesel ? 11 : 18); set(P_idle, s.idle > 0 ? s.idle : dRound(f_clamp(680 + 200 * c + 700 * small + f_max(0, dur + (h2 ? 8 : 0) - 208) * 7 + 1700 * race * race * race, 600, 4500), 10)); set(P_pops, quiet || diesel ? 0 : dRound(0.15f + 0.6f * c, 0.05f)); set(P_fuelCut, 1);
   set(P_friction, dRound(1.04f - 0.16f * c - 0.05f * race, 0.01f)); set(P_ambT, 293); set(P_ambP, 1.013f);
   set(P_inertia, dRound(f_max(0.008f, 0.112f * f_pow(s.cc / 2000, 1.35f) * (1.5f - 0.85f * c - 0.25f * race) * (n == 1 ? 2.9f : n == 2 ? 1.9f : 1) * (diesel ? 1.7f : 1)), 0.0005f));
   // the vehicle around it, for whoever wants one
