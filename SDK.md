@@ -124,7 +124,7 @@ Engines one core can run at the same time, measured with `render --bench` on a 2
 
 Torque is the same at every level. What changes is the detail above a few kilohertz. A good rule: high for the player's car, medium for the cars nearby, low for the rest, recorded loops far away. `eaes_set_quality()` can be called while the engine runs.
 
-An engine takes about 200 KB of memory. The library with its 604 cars is about 540 KB.
+An engine takes about 200 KB of memory. The library with its 623 cars and bikes is about 560 KB.
 
 ### Build and try
 
@@ -173,7 +173,7 @@ The Sound tab makes a zip with eight speeds, throttle on and off, and a `loops.j
 
 ## What has been tested
 
-`tests/test.cpp` runs on Linux with GCC and Clang, also with the address, undefined-behaviour and thread sanitizers: all 604 cars at the three levels, the loop at different frame rates and delays, impossible inputs, engines from data, game and audio on different threads. `tools/check-drive.mjs` drives the cars with the gearbox of `car.js` and checks that the clutch never stays open. The browser module has been run in Chromium. A GitHub Action builds and checks the library on Linux, Mac and Windows at every push.
+`tests/test.cpp` runs on Linux with GCC and Clang, also with the address, undefined-behaviour and thread sanitizers: all 623 cars and bikes at the three levels, the loop at different frame rates and delays, impossible inputs, engines from data, game and audio on different threads. `tools/check-drive.mjs` drives the cars with the gearbox of `car.js` and checks that the clutch never stays open. The browser module has been run in Chromium. A GitHub Action builds and checks the library on Linux, Mac and Windows at every push.
 
 The Unity script and the Unreal steps have not been run in those programs yet: please open an issue if something does not fit.
 

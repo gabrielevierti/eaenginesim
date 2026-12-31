@@ -15,7 +15,7 @@ const g = 9.81, RPM = 9.5493, clamp = (x, a, b) => Math.min(b, Math.max(a, x)), 
 export class Car {
   constructor(o = {}) {
     // cla: downforce area in m2; front: share of the weight on the front wheels; tall: height of the weight / wheelbase; grip: of the tyres, 1 = a good road tyre
-    Object.assign(this, { mass: 1400, cda: 0.62, cla: 0.4, wheelR: 0.32, wheelJ: 2.6, drive: 'rwd', front: 0.52, tall: 0.2, grip: 1, ratios: [14, 9, 6.6, 5.1, 4.1, 3.4], idle: 800, redline: 7000, powerAt: 0, torque: 0, diesel: false, automatic: true, traction: true, launch: true, launchAt: 0, forced: false, neutral: false, box: 'dct', shiftTime: 0.15 }, o);
+    Object.assign(this, { mass: 1400, cda: 0.62, cla: 0.4, wheelR: 0.32, wheelJ: 2.6, bike: false, drive: 'rwd', front: 0.52, tall: 0.2, grip: 1, ratios: [14, 9, 6.6, 5.1, 4.1, 3.4], idle: 800, redline: 7000, powerAt: 0, torque: 0, diesel: false, automatic: true, traction: true, launch: true, launchAt: 0, forced: false, neutral: false, box: 'dct', shiftTime: 0.15 }, o);
     this.speed = this.wheel = this.slip = this.push = 0; this.load = 1; this.gear = 0; this.wait = 0; this.distance = 0; this.air = {}; this.pull = 0; this.mood = 0; this.held = 0; this.high = 0; this.cap = 1; this.cut = 0; this.share = 0.6; this.hold = 0; this.most = 0; this.trust = 1;
     this.flow = 0; this.foot = 0; this.wave = 0; this.start = 0; this.clutch = 0; this.limit = 0; this.bite = 1; this.timer = null; this.closed = 0; this.still = this.pressed = false; this.want = 0; this.asked = 0; this.hand = 0;      // start: 1 waiting on the launch control, 2 leaving; timer: seconds and metres since the last standing start
   }
@@ -32,8 +32,9 @@ export class Car {
     if (!(dt > 0)) return;
     const W = this.mass * g, rho = airPressure * 1e5 / (287 * (airTemperature + 273.15)), v = this.speed + wind, q = 0.5 * rho * v * Math.abs(v), mu = GRIP[surface] * this.grip, n = Math.max(16, Math.ceil(dt * 2400)), h = dt / n, v0 = this.speed;
     this.air = { airSpeed: v, surface, airTemperature, airPressure }; this.load = 1 + q * this.cla / W;                                    // downforce presses the tyres down...
-    const front = clamp(this.front - this.tall * this.pull / g, 0.1, 0.9); this.share = this.drive === 'awd' ? 1 : this.drive === 'fwd' ? front : 1 - front;      // pulling away, the weight moves to the back
-    const hold = mu * W * this.load * this.share, roll = ROLL[surface] * W * this.load, free = brake * mu * W * this.load * (1 - this.share), R = this.wheelR, bt = brake * mu * W * this.share * R * 0.92, safe = 0.7 + 0.1 * this.speed;
+    const front = clamp(this.front - this.tall * this.pull / g, this.bike ? 0.02 : 0.1, this.bike ? 0.98 : 0.9); this.share = this.drive === 'awd' ? 1 : this.drive === 'fwd' ? front : 1 - front;      // pulling away, the weight moves to the back
+    // a bike pulls no harder than what lifts its front wheel: from there on it is wheelie control, the same cut as traction control
+    const hold = Math.min(mu * W * this.load * this.share, this.bike ? 0.96 * W * this.load * this.front / this.tall : Infinity), roll = ROLL[surface] * W * this.load, free = brake * mu * W * this.load * (1 - this.share), R = this.wheelR, bt = brake * mu * W * this.share * R * 0.92, safe = 0.7 + 0.1 * this.speed;
     for (let i = 0; i < n; i++) {
       this.slip = this.wheel * R - this.speed; this.push = hold * Math.sin(1.45 * Math.atan(1.6 * this.slip / (Math.abs(this.speed) * 0.08 + 0.6))); const w0 = this.wheel;
       this.wheel = stepWheels(out, this.wheel, -this.push * R - bt * Math.sign(this.wheel) * (this.slip < -safe ? clamp(2 + this.slip / safe, 0.05, 1) : 1), this.wheelJ, h); if (brake > 0 && w0 > 0 && this.wheel < 0) this.wheel = 0;
@@ -111,7 +112,7 @@ export class Car {
   #paddles(dt, throttle, brake) {
     if (this.cvt) return false; const road = i => this.speed / this.wheelR * this.ratios[i - 1] * RPM, free = this.wait <= 0;
     if (this.want === this.gear) this.want = 0; if (this.want) { if (brake < 0.1 || this.want > this.gear) this.asked -= dt; if (this.asked < 0) this.want = 0; }
-    if (this.want && free) { const next = this.gear + Math.sign(this.want - this.gear); if (next > this.gear || road(next) < this.redline * 1.01) { this.gear = next; this.asked = 1.6; this.wait = this.shiftTime + 0.06; } }
+    if (this.want && free) { const next = this.gear + Math.sign(this.want - this.gear); if (next > this.gear || road(next) < this.redline * (this.bike ? 0.93 : 1.01)) { this.gear = next; this.asked = 1.6; this.wait = this.shiftTime + 0.06; } }
     if (this.automatic && this.hand > 0) { if (brake < 0.1) this.hand -= dt; if (this.gear < this.ratios.length && throttle > 0.3 && road(this.gear) > this.redline * 0.985 && !this.want) { this.want = this.gear + 1; this.asked = 1.6; } }
     const hands = !this.automatic || this.hand > 0; if (!hands) return false;
     if (!this.want && free && this.gear > 1 && road(this.gear) < this.idle * 1.25) { this.gear--; this.wait = this.shiftTime + 0.15; }
@@ -153,5 +154,5 @@ export const ratiosOf = p => ['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7', 'g8'].sl
 // what a Car needs to know, from the numbers of an engine file and the simple choices of the page
 export const carFrom = (p, s = {}, more = {}) => ({
   mass: p.mass + 75, cda: p.cda, wheelR: p.wheelR, ratios: ratiosOf(p), idle: p.idle, redline: p.redline, diesel: p.fuel === 2, drive: s.drive || (s.style < 0.3 && !s.place ? 'fwd' : 'rwd'), cvt: !!s.cvt,
-  front: s.front ? s.front : s.place === 'rear' ? 0.39 : s.place === 'mid' ? 0.42 : s.drive === 'fwd' || (!s.drive && s.style < 0.3) ? 0.62 : 0.53, grip: s.grip || 1, forced: p.forced > 0, box: s.cvt ? 'cvt' : s.box && (p.shiftKind === 1) === (s.box === 'auto') && (p.shiftKind === 2) === (s.box === 'manual') ? s.box : ['dct', 'auto', 'manual'][p.shiftKind] || 'dct', shiftTime: (p.shiftMs || 150) / 1000, ...more,
+  ...(s.bike ? { bike: true, tall: 0.42, wheelJ: 0.75, launchAt: Math.round(p.redline * 0.0055) * 100 } : {}), front: s.bike ? 0.51 : s.front ? s.front : s.place === 'rear' ? 0.39 : s.place === 'mid' ? 0.42 : s.drive === 'fwd' || (!s.drive && s.style < 0.3) ? 0.62 : 0.53, grip: s.grip || 1, forced: p.forced > 0, box: s.cvt ? 'cvt' : s.box && (p.shiftKind === 1) === (s.box === 'auto') && (p.shiftKind === 2) === (s.box === 'manual') ? s.box : ['dct', 'auto', 'manual'][p.shiftKind] || 'dct', shiftTime: (p.shiftMs || 150) / 1000, ...more,
 });

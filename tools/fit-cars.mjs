@@ -40,10 +40,10 @@ function fitNA(car) {
   const red = car.simple.fix.redline, base = toSpec({ simple: { ...car.simple, fix: { ...car.simple.fix, headFlow: undefined, inDur: undefined, exDur: undefined, runLen: undefined, friction: undefined } }, over: {} }).auto;
   const clean = { ...toSpec({ simple: { ...car.simple, fix: { bore: car.simple.fix.bore, stroke: car.simple.fix.stroke, cr: car.simple.fix.cr, redline: red, itb: car.simple.fix.itb } }, over: {} }).auto };
   const rpms = [red * 0.33, red * 0.5, car.nmAt, (car.nmAt + car.psAt) / 2, car.psAt, red].map(Math.round), Tp = car.ps * PS * 30000 / Math.PI / car.psAt;
-  const most = car.cls === 'r' || car.cls === 's' ? 270 : 244;      // a wilder cam than this does not idle in a road car
+  const most = 'rms'.includes(car.cls) ? 270 : 244;      // a wilder cam than this does not idle in a road car
   const vtec = car.simple.fix.vvl === 1;             // two cam profiles: a calm one that is known, and the wild one to find
   const map = x => vtec ? { headFlow: +clamp(x[0], 0.6, 1.5).toFixed(3), inDur: 198, exDur: 196, vvlDur: Math.round(clamp(30 + x[1] * 100, 8, 70)), vvlLift: 3, runLen: Math.round(clamp(clean.runLen * x[2], 60, 700)), friction: +clamp(x[3], 0.55, 1.7).toFixed(3) } : ({ headFlow: +clamp(x[0], 0.6, 1.5).toFixed(3), inDur: Math.round(clamp(clean.inDur + x[1] * 100, 165, most)), exDur: Math.round(clamp(clean.exDur + x[1] * 100, 165, most)), runLen: Math.round(clamp(clean.runLen * x[2], 60, 700)), friction: +clamp(x[3], 0.55, 1.7).toFixed(3) });
-  const race = car.cls === 'r', low = race || car.cls === 's' ? 0.62 : 0.7, pull = race ? 0.6 : 2.5;      // how much torque must be there at a third of the revs, and how much it matters
+  const race = 'rm'.includes(car.cls), low = race || car.cls === 's' ? 0.62 : 0.7, pull = race ? 0.6 : 2.5;      // how much torque must be there at a third of the revs, and how much it matters
   const cost = x => {
     const c = curve(fast, car, map(x), rpms, 0), T = c.map(m => m.torque / car.nm); let e = 0;
     e += 3 * (c[2].torque / car.nm - 1) ** 2 + 3 * (c[4].torque / Tp - 1) ** 2;

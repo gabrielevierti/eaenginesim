@@ -27,6 +27,15 @@ const SPECIAL = {
   'v10-90e': { kind: 'V', n: 10, v: 90, fire: pair(I5, -72), name: '90° V10' },
   'v16': { kind: 'V', n: 16, v: 90, fire: pair(I8, 315), name: '90° V16' },
   'v16-135': { kind: 'V', n: 16, v: 135, fire: pair(I8, 135), name: '135° V16' },
+  // racing motorcycles. The gaps between the bangs are what tells them apart: evenly spread they scream, close together they growl and the tyre can breathe
+  'v4-twin': { kind: 'V', n: 4, v: 90, fire: [0, 90, 0, 90], name: '90° V4, fires in pairs' },
+  'v4-bang': { kind: 'V', n: 4, v: 90, fire: [0, 90, 180, 270], name: '90° V4, big bang' },
+  'v4-even': { kind: 'V', n: 4, v: 90, fire: [0, 450, 180, 270], name: '90° V4, screamer' },
+  'v4-78': { kind: 'V', n: 4, v: 78, fire: [0, 438, 180, 258], name: '78° V4, screamer' },
+  'v4-86': { kind: 'V', n: 4, v: 86, fire: [0, 86, 286, 372], name: '86° V4' },
+  'v4-86e': { kind: 'V', n: 4, v: 86, fire: [0, 446, 180, 266], name: '86° V4, screamer' },
+  // three cylinders in front, two behind. The two outer pairs share a crank throw and the middle one stands where it cancels their shaking: at 75.5° there is exactly one such place
+  'v5': { kind: 'V', n: 5, v: 75.5, fire: [0, 75.5, 255.5, 435.5, 360], name: '75.5° V5' },
   'w12': { kind: 'V', n: 12, v: 72, fire: pair(I6, 300), name: 'W12 (here as a V12)' },
   'w16': { kind: 'V', n: 16, v: 90, fire: pair(I8, 315), name: 'W16 (here as a V16)' },
 };
@@ -35,7 +44,9 @@ const SPECIAL = {
 // Not published, so estimated here: bore and stroke of the Bugatti Tourbillon and of the Aston Martin Valkyrie, and the speed at which the Tourbillon has its torque.
 // Estimated as well, because the teams never published them: the figures of the Formula 1 engines from 1992 on, above all those of the Mercedes W11 without its electric motors.
 // Some slow engines (byHand), small ones and old ones above all, were matched apart, with a narrow throat, a rich mixture and a lot of friction: their numbers are all in the last column.
-// class: s supercar, p sporty, d everyday, c classic, r racing. options: air, boost (bar, a first guess), fuel, heads, exhaust, place (rear, mid),
+// Estimated too: most of the MotoGP bikes, because the teams keep their figures to themselves. Published are the bores, strokes, power and torque of the Honda V5,
+// the power of the RC212V, bore and stroke of the Kawasaki, the Aprilia Cube and the 1000 cc Ducati, and the firing orders of the Honda V5 (from its angle), the Ducati GP4 and the Yamaha and Suzuki in line.
+// class: s supercar, p sporty, d everyday, c classic, r racing, m MotoGP (bike=1: two wheels, see carFrom in car.js). options: air, boost (bar, a first guess), fuel, heads, exhaust, place (rear, mid),
 // box (dct, auto, amt, seq; a lever unless said), style (0 calm .. 1 racing, when power per litre says the wrong thing), and for the road: drive (rwd unless said), front (share of the weight on the front wheels), cvt, grip (of the tyres, when the class says the wrong thing), down (downforce area, m2)
 const TABLE = `
 ferrari-812-superfast|Ferrari|812 Superfast|2017|s|v12-65|94 78 13.6 8900|800@8500|718@7000|1630 340||idle=950 vvt=25 gears=7
@@ -642,12 +653,31 @@ hennessey-venom-f5|Hennessey|Venom F5|2021|s|v8|104.8 95.25 9.3 8200|1842@8000|1
 delorean-dmc-12|DeLorean|DMC-12|1981|c|v6-90u|91 73 8.8 6500|132@5500|207@2750|1230 200|place=rear heads=2 style=0.2|idle=800 gears=5 ca50=13 thrDia=33.8 headFlow=0.779 friction=2.39 inDur=245 exDur=245 runLen=420 lamFull=0.8
 ktm-x-bow-r|KTM|X-Bow R|2011|p|i4|82.5 92.8 9.8 7000|300@6300|400@3300|790 231|place=mid air=turbo boost=1.2 down=0.6|idle=850
 scania-770-s|Scania|770 S|2020|d|v8|130 154 17 2100|770@1800|3700@1000-1450|9000 100|fuel=diesel air=turbo boost=2.8 box=auto|idle=550 gears=8 cda=5.5
+ducati-desmosedici-gp3|Ducati|Desmosedici GP3|2003|m|v4-even|86 42.56 14 16800|230@16200|110@13000|146 332|place=mid exhaust=open box=seq bike=1 down=0.05|idle=3200 itb=1 cat=0 inertia=0.013 exMode=2 pipeGap=0.3
+ducati-desmosedici-gp4|Ducati|Desmosedici GP4 (Twin Pulse)|2004|m|v4-twin|86 42.56 14 16800|237@16000|115@12500|146 340|place=mid exhaust=open box=seq bike=1 down=0.05|idle=3200 itb=1 cat=0 inertia=0.013 exMode=2 pipeGap=0.3 edge=0.6
+ducati-desmosedici-gp7|Ducati|Desmosedici GP7 (800)|2007|m|v4-even|86 34.4 14 19500|222@18800|87@15500|148 337|place=mid exhaust=open box=seq bike=1 down=0.05|idle=3400 itb=1 cat=0 inertia=0.011 exMode=2 pipeGap=0.3
+ducati-desmosedici-gp25|Ducati|Desmosedici GP25|2025|m|v4|81 48.4 14.5 18700|295@18000|123@15000|157 365|place=mid exhaust=open box=seq bike=1 down=0.3|idle=3000 itb=1 cat=0 inertia=0.011 exMode=2 pipeGap=0.3
+honda-rc211v-2002|Honda|RC211V (V5, 2002)|2002|m|v5|73 47.3 14 15800|239@15000|117@11500|145 324|place=mid exhaust=open box=seq bike=1 down=0.04|idle=3200 itb=1 cat=0 inertia=0.013 exMode=2 pipeGap=0.3
+honda-rc211v-2006|Honda|RC211V (V5, 2006)|2006|m|v5|75 44.8 14 17500|259@17000|116@14000|148 334|place=mid exhaust=open box=seq bike=1 down=0.05|idle=3200 itb=1 cat=0 inertia=0.013 exMode=2 pipeGap=0.3
+honda-rc212v|Honda|RC212V (800)|2008|m|v4-78|80 39.77 14 18800|232@18000|95@15000|148 340|place=mid exhaust=open box=seq bike=1 down=0.05|idle=3400 itb=1 cat=0 inertia=0.011 exMode=2 pipeGap=0.3
+honda-rc213v-2013|Honda|RC213V (2013)|2013|m|v4-even|81 48.5 14 17800|255@17000|112@13800|160 345|place=mid exhaust=open box=seq bike=1 down=0.06|idle=3000 itb=1 cat=0 inertia=0.011 exMode=2 pipeGap=0.3
+honda-rc213v-2019|Honda|RC213V (2019)|2019|m|v4-bang|81 48.5 14.3 18300|280@17600|122@14500|157 356|place=mid exhaust=open box=seq bike=1 down=0.2|idle=3000 itb=1 cat=0 inertia=0.011 exMode=2 pipeGap=0.3
+yamaha-yzr-m1-2004|Yamaha|YZR-M1 (2004)|2004|m|i4x|79 50.4 14 16200|240@15500|117@12200|148 330|place=mid exhaust=open box=seq bike=1 down=0.05|idle=3200 itb=1 cat=0 inertia=0.013
+yamaha-yzr-m1-2021|Yamaha|YZR-M1 (2021)|2021|m|i4x|81 48.4 14.3 18000|268@17300|119@14000|157 350|place=mid exhaust=open box=seq bike=1 down=0.22|idle=3000 itb=1 cat=0 inertia=0.011
+yamaha-yzr-m1-v4|Yamaha|YZR-M1 V4|2026|m|v4|81 48.4 14.5 18500|285@17900|121@14800|157 358|place=mid exhaust=open box=seq bike=1 down=0.3|idle=3000 itb=1 cat=0 inertia=0.011 exMode=2 pipeGap=0.3
+suzuki-gsx-rr|Suzuki|GSX-RR|2020|m|i4x|81 48.4 14.3 18000|264@17300|117@14000|157 354|place=mid exhaust=open box=seq bike=1 down=0.2|idle=3000 itb=1 cat=0 inertia=0.011
+kawasaki-ninja-zx-rr|Kawasaki|Ninja ZX-RR|2004|m|i4|79 50.4 14 16200|243@15500|118@12200|145 336|place=mid exhaust=open box=seq bike=1 down=0.05|idle=3200 itb=1 cat=0 inertia=0.013
+aprilia-rs-cube|Aprilia|RS Cube|2002|m|i3|93 48.49 14 15800|223@15000|114@12000|135 324|place=mid exhaust=open box=seq bike=1 down=0.04|idle=3200 itb=1 cat=0 inertia=0.013
+aprilia-rs-gp|Aprilia|RS-GP|2026|m|v4|81 48.4 14.5 18700|293@18000|122@15000|157 368|place=mid exhaust=open box=seq bike=1 down=0.32|idle=3000 itb=1 cat=0 inertia=0.011 exMode=2 pipeGap=0.3
+aprilia-rs-gp-850|Aprilia|RS-GP (850, 2027)|2027|m|v4|75 48.1 14.5 18700|245@18000|103@14800|153 348|place=mid exhaust=open box=seq bike=1 down=0.2|idle=3000 itb=1 cat=0 inertia=0.011 exMode=2 pipeGap=0.3
+ktm-rc16-2017|KTM|RC16 (2017)|2017|m|v4-86e|81 48.4 14.3 18700|268@18000|110@14500|157 345|place=mid exhaust=open box=seq bike=1 down=0.15|idle=3000 itb=1 cat=0 inertia=0.011 exMode=2 pipeGap=0.3
+ktm-rc16|KTM|RC16|2024|m|v4-86|81 48.4 14.5 18700|290@18000|121@15000|157 366|place=mid exhaust=open box=seq bike=1 down=0.3|idle=3000 itb=1 cat=0 inertia=0.011 exMode=2 pipeGap=0.3
 `;
 
 // Figures compared with public sources in December 2026. The others were written from memory and may hold mistakes: corrections are welcome.
 export const CHECKED = new Set(`ferrari-812-superfast ferrari-12cilindri ferrari-296-gtb ferrari-f2004 ferrari-enzo ferrari-laferrari lamborghini-temerario mclaren-artura mclaren-mp4-4 koenigsegg-jesko toyota-gr86 lamborghini-aventador-svj lamborghini-huracan-evo porsche-911-gt3-rs mclaren-720s maserati-mc20 lexus-lfa
 mercedes-amg-gt-r bmw-m3-e92 bmw-m5-e60 audi-r8-v10 chevrolet-corvette-z06 abarth-595 alfa-romeo-147-gta fiat-panda-1-2 volkswagen-golf-1-5-tsi skoda-fabia-1-0-mpi toyota-yaris-hybrid
-ferrari-monza-sp2 ferrari-812-competizione ferrari-daytona-sp3 ferrari-f80 bugatti-tourbillon aston-martin-valkyrie bmw-m3-gtr suzuki-escudo-pikes-peak sauber-mercedes-c9 jaguar-xjr-9 gma-t50 bac-mono chevrolet-corvette-zr1-c8 mg-metro-6r4 volvo-fh16-750 koenigsegg-gemera peugeot-205-t16-evo-2 mercedes-w196`.split(/\s+/));
+ferrari-monza-sp2 ferrari-812-competizione ferrari-daytona-sp3 ferrari-f80 bugatti-tourbillon aston-martin-valkyrie bmw-m3-gtr suzuki-escudo-pikes-peak sauber-mercedes-c9 jaguar-xjr-9 gma-t50 bac-mono chevrolet-corvette-zr1-c8 mg-metro-6r4 volvo-fh16-750 koenigsegg-gemera peugeot-205-t16-evo-2 mercedes-w196 honda-rc211v-2002 honda-rc211v-2006`.split(/\s+/));
 
 // how each one changes gear, for the cars that do not say it with box= in the table; whoever is not here either has a lever. Milliseconds from letting go to pulling again, twin clutches the quickest
 const list = s => new Set(s.split(/\s+/)), BOX = {
@@ -663,23 +693,23 @@ rolls-royce-phantom lexus-is-f lexus-lc-500 ford-f-150-raptor cadillac-ct5-v-bla
   seq: list(`ferrari-f2004 alfa-romeo-155-v6-ti`),
 };
 const boxOf = (id, o) => o.box || Object.keys(BOX).find(k => BOX[k].has(id)) || 'manual';
-const shiftOf = (box, id, cls, year) => box === 'dct' ? (cls === 's' ? 150 : cls === 'p' ? 180 : 240) : box === 'seq' ? 60 : box === 'amt' ? (id.startsWith('smart-') ? 700 : id === 'lamborghini-aventador-svj' ? 170 : 260) : box === 'auto' ? (cls === 'd' || year < 2010 ? 420 : 300) : cls === 'r' ? 260 : year < 1975 ? 620 : cls === 'c' ? 480 : cls === 'd' ? 520 : cls === 's' ? 380 : 400;
+const shiftOf = (box, id, cls, year) => box === 'dct' ? (cls === 's' ? 150 : cls === 'p' ? 180 : 240) : box === 'seq' ? (cls === 'm' && year > 2010 ? 30 : 60) : box === 'amt' ? (id.startsWith('smart-') ? 700 : id === 'lamborghini-aventador-svj' ? 170 : 260) : box === 'auto' ? (cls === 'd' || year < 2010 ? 420 : 300) : cls === 'r' ? 260 : year < 1975 ? 620 : cls === 'c' ? 480 : cls === 'd' ? 520 : cls === 's' ? 380 : 400;
 
 const words = s => Object.fromEntries(s.trim().split(/\s+/).filter(Boolean).map(w => { const [k, v] = w.split('='); return [k, isNaN(+v) ? v : +v]; }));
 export const CARS = TABLE.trim().split('\n').map(line => {
   const [id, brand, model, year, cls, layout, eng, pw, tq, veh, opt, par] = line.split('|'), [bore, stroke, cr, redline] = eng.split(' ').map(Number);
   const [ps, psAt] = pw.split('@').map(Number), [nm, at] = tq.split('@'), [nmAt, nmTo] = at.split('-').map(Number), [mass, top] = veh.split(' ').map(Number);
   const L = SPECIAL[layout] ? { id: layout, ...SPECIAL[layout] } : layoutById(layout), cc = Math.PI / 4 * bore * bore * stroke * L.n / 1000;
-  const o = words(opt), diesel = o.fuel === 'diesel', turbo = !!o.air, spec = ps / (cc / 1000) / (1 + 0.9 * (turbo ? o.boost : 0));
-  const style = o.style ?? +(diesel ? 0.2 : Math.min(cls === 'r' ? 1 : 0.88, Math.max(0.03, (spec - 50) / 88))).toFixed(2);
-  const simple = { layout: SPECIAL[layout] ? 'custom' : layout, cc: Math.round(cc), style, air: o.air || 'na', boost: o.boost || 0.8, exhaust: o.exhaust || (cls === 'd' || id === 'volkswagen-maggiolino' ? 'quiet' : 'sport'), fuel: o.fuel || 'petrol', heads: o.heads || 4, top, ...(o.place ? { place: o.place } : {}), ...(o.front ? { front: o.front } : {}), ...(o.cvt ? { cvt: 1 } : {}), drive: o.drive || 'rwd', grip: o.grip || { s: 1.15, p: 1.05, d: 0.95, c: 0.87, r: 1.4 }[cls] };
+  const racing = cls === 'r' || cls === 'm', o = words(opt), diesel = o.fuel === 'diesel', turbo = !!o.air, spec = ps / (cc / 1000) / (1 + 0.9 * (turbo ? o.boost : 0));
+  const style = o.style ?? +(diesel ? 0.2 : Math.min(racing ? 1 : 0.88, Math.max(0.03, (spec - 50) / 88))).toFixed(2);
+  const simple = { layout: SPECIAL[layout] ? 'custom' : layout, cc: Math.round(cc), style, air: o.air || 'na', boost: o.boost || 0.8, exhaust: o.exhaust || (cls === 'd' || id === 'volkswagen-maggiolino' ? 'quiet' : 'sport'), fuel: o.fuel || 'petrol', heads: o.heads || 4, top, ...(o.place ? { place: o.place } : {}), ...(o.front ? { front: o.front } : {}), ...(o.cvt ? { cvt: 1 } : {}), ...(o.bike ? { bike: 1 } : {}), drive: o.drive || 'rwd', grip: o.grip || { s: 1.15, p: 1.05, d: 0.95, c: 0.87, r: 1.4, m: 1.45 }[cls] };
   if (SPECIAL[layout]) simple.custom = L;
   // modern direct injection cools the charge: the engine behaves as if the fuel were better than it is
-  const ron = diesel ? 95 : cls === 'r' ? (turbo ? 118 : 106) : +year >= 2005 ? (turbo ? 107 : 102) : turbo ? 102 : 99;
+  const ron = diesel ? 95 : racing ? (turbo ? 118 : 106) : +year >= 2005 ? (turbo ? 107 : 102) : turbo ? 102 : 99;
   // how the control unit holds the last revs: modern everyday cars gently, sports cars with a fast beat, old and American ones with a slow and hard one
-  const hard = cls === 'c' || /^(ford-mustang|dodge-|nascar|chevrolet-camaro)/.test(id) || (cls === 'r' && +year < 1980), soft = diesel || (cls === 'd' && turbo) || /hybrid|rolls|bentley|cayenne|s-65/.test(id), lim = soft ? { limiter: 0, limHz: 18 } : hard ? { limiter: 2, limHz: 10 } : { limiter: 1, limHz: cls === 'd' ? 13 : cls === 'r' ? 24 : 18 };
+  const hard = cls === 'c' || /^(ford-mustang|dodge-|nascar|chevrolet-camaro)/.test(id) || (cls === 'r' && +year < 1980), soft = diesel || (cls === 'd' && turbo) || /hybrid|rolls|bentley|cayenne|s-65/.test(id), lim = soft ? { limiter: 0, limHz: 18 } : hard ? { limiter: 2, limHz: 10 } : { limiter: 1, limHz: cls === 'd' ? 13 : racing ? 24 : 18 };
   // the drag that lets this power reach the declared top speed, when the speed is not held back by electronics or gears
-  const v = top / 3.6, cda = +Math.min(cls === 'r' ? 1.1 : 0.75, Math.max(0.5, (ps * 735.5 * 0.87 - 0.012 * mass * 9.81 * v) / (0.6 * v ** 3))).toFixed(2);
+  const v = top / 3.6, cda = +Math.min(cls === 'r' ? 1.1 : 0.75, Math.max(cls === 'm' ? 0.2 : 0.5, (ps * 735.5 * 0.87 - 0.012 * mass * 9.81 * v) / (0.6 * v ** 3))).toFixed(2);
   const box = o.cvt ? 'cvt' : boxOf(id, o); simple.box = box;
   simple.fix = { bore, stroke, cr, redline, mass, cda, shiftKind: box === 'auto' ? 1 : box === 'manual' ? 2 : 0, shiftMs: shiftOf(box, id, cls, +year), ...lim, ron, ...words(par), ...(FIT[id] || {}) };
   if (simple.fix.boost) simple.boost = simple.fix.boost;
