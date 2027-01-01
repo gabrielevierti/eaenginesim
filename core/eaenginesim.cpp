@@ -238,7 +238,7 @@ float snap[SNB][SNC]; int snapBin, snapCells, blind;      // blind 1: nobody is 
 Bp bpm[6];
 // diesel: the modes of the metal, the contacts of one cycle, what is still ringing
 enum { DM = 10, DC = 80 };
-Bp dMode[DM]; float dAt[DC], dHow[DC], dWhere[DC], dBus[2], dHit[2], dRing, dTick, dSpan, dGap, dJit, dPush, dBeat, dBlow; int dN, dK;
+Bp dMode[DM]; float dAt[DC], dHow[DC], dWhere[DC], dBus[2], dHit[2], dRing, dTick, dSpan, dGap, dJit, dPush, dBeat, dBlow, dKs[6], dKc[6], dKr[6], dKi[6], dKd[6], dKg[MAXCYL][6], dKa[MAXCYL], dLate, dLateT, dClunk; int dN, dK, dWho, dLateW, dMain;
 float tame, dSoft, tick, clat, blockLp, blockHp, prevSeat[MAXCYL * 2], exNz[2], exN2[2], inLp, inNz, bovJet, bovPk, dpSum;
 float exFar[128]; unsigned farAt, farN; float farG;
 Grain grain[3]; float rough, grStep, grOut[MAXCYL], grLate[MAXCYL]; Bp grMid[2]; Svf shellNz[2]; float grMidK, grNz, shellK, shellF, shellT, shellP, shellE[2], shellL[2], shellQ[2], shellA[2], shellB[2];                         // one per exhaust line, one for the intake
@@ -668,7 +668,7 @@ void stepCyl(Cyl& c, float th, float dthDeg, int vk, float vvtA, float& W) {
     if (diesel) {
       float lamMin = f_max(1.25f, PV(lamFull)), dem = f_max(thrCmd, idleAir), q = c.ma / (fuelAFR * lamMin) * f_clamp(dem, 0, 1);
       if (cut || PV(ignition) < 0.5f) q = 0; q *= 1 - limSkip;
-      if (q > 0) clat += 0.16f * c.clack;             // the first small dose of fuel, just ahead of the main one
+      if (q > 0) clat += 0.16f * c.clack, dWho = (int)(&c - cyl), dMain = 0;             // the first small dose of fuel, just ahead of the main one
       c.injM = q; c.mf += q; c.fuelCyc += q; c.delay = 0; c.spark = 0; c.burning = q > 1e-9f ? 2 : 0;
     } else if (c.spark) {
       c.burning = 1; c.mfb = f_min(c.mf, c.ma / fuelAFR); c.xb = 0; c.beta = 1; c.ca50 = c.sp + 0.518f * c.dur;
@@ -680,7 +680,7 @@ void stepCyl(Cyl& c, float th, float dthDeg, int vk, float vvtA, float& W) {
     if (c.delay >= 1) {
       c.burning = 1; float dly = b - c.sp;
       c.mfb = f_min(c.mf, c.ma / fuelAFR); c.xb = 0; c.sp = b; c.beta = f_clamp(0.04f + dly * 0.022f, 0.04f, 0.6f);
-      clat += c.clack * f_sqrt(c.beta * f_min(c.mfb * fuelAFR / f_max(c.ma, 1e-9f), 1.0f));      // what has evaporated meanwhile goes off all at once: the knock everyone knows a diesel by
+      dWho = (int)(&c - cyl); dMain = 1; clat += c.clack * f_sqrt(c.beta * f_min(c.mfb * fuelAFR / f_max(c.ma, 1e-9f), 1.0f));      // what has evaporated meanwhile goes off all at once: the knock everyone knows a diesel by
       c.dur = 9; c.dur2 = (48 + 30 * c.mfb * fuelAFR / f_max(c.ma, 1e-9f)) * f_pow(f_max(omega * 9.5493f, 400) / 2500, 0.15f); c.ca50 = c.sp + c.dur2 * 0.35f;
     } else if (b > 50) { c.burning = 0; cycMis += 1; }
   }
@@ -809,7 +809,8 @@ void boostStep(int l, float rampJ) {
 // and the block answers with all its weight. In recordings the quietest moment is still half as loud as the average.
 #ifndef D_BEAT
 #define D_BEAT 0.65f
-#define D_NEAR 0.72f
+#define D_NEAR 0.92f
+#define D_HAM 7.0f
 #endif
 void dieselBuild() {
   static const float f[DM] = {92, 165, 290, 520, 780, 1150, 1600, 2250, 3200, 4600}, q[DM] = {2.4f, 2.2f, 1.9f, 2.4f, 3.0f, 3.6f, 4.2f, 4.6f, 4.8f, 4.8f};
@@ -818,6 +819,12 @@ void dieselBuild() {
   Rng r; r.s = 977u + (unsigned)(ncyl * 131) + (unsigned)(PV(bore) * 7) + (unsigned)(PV(stroke) * 11);      // the same engine always has the same rattle
   dN = (int)f_min(12.0f * ncyl, (float)DC); const float gap = 720.0f / dN; dGap = 0.6f * gap; dJit = dPush = 0;
   for (int i = 0; i < dN; i++) { dAt[i] = (i + 0.15f + 0.7f * r.uni()) * gap; const float u = r.uni(); dHow[i] = 0.25f + 0.75f * u * u; dWhere[i] = r.uni(); }
+  // the clunk: in an old diesel every cylinder is a hammer on the same anvil. The block rings for a hundredth of a second, with a voice that depends on which cylinder struck it,
+  // and the order comes back the same at every cycle: that is the limp one recognizes. Pilot injection, in newer engines, files it down
+  static const float kf[6] = {235, 410, 620, 980, 1560, 2500}, kt[6] = {0.013f, 0.011f, 0.0095f, 0.0072f, 0.005f, 0.0028f}, kg[6] = {0.7f, 0.85f, 1.0f, 0.9f, 0.6f, 0.34f};
+  for (int m = 0; m < 6; m++) { const float w = TAU * kf[m] * size * (0.93f + 0.14f * r.uni()) * dt; dKs[m] = f_sinq(wrap(w)); dKc[m] = f_sinq(wrap(w + PI * 0.5f)); dKd[m] = f_exp(-dt / kt[m]); dKr[m] = dKi[m] = 0; }
+  const int boss = (int)(r.uni() * ncyl * 0.999f); for (int i = 0; i < ncyl; i++) { float e = 0; for (int m = 0; m < 6; m++) { dKg[i][m] = kg[m] * (0.5f + r.uni()) * (r.uni() < 0.5f ? -1 : 1); e += dKg[i][m] * dKg[i][m] * kt[m]; } dKa[i] = (i == boss ? 1.3f : 0.85f + 0.25f * r.uni()) * 0.155f / f_sqrt(e); }      // other notes, nearly the same strength
+  dClunk = (1 - 0.5f * tame) * (PV(cr) > 20.3f ? 0.8f : 1.0f); dLate = dLateT = 0; dWho = dLateW = 0;
   dK = 0; dBus[0] = dBus[1] = dHit[0] = dHit[1] = dBeat = dBlow = dRing = dTick = dSpan = 0;
 }
 float dieselVoice(float th, float push) {
@@ -830,16 +837,20 @@ float dieselVoice(float th, float push) {
     const float even = 0.6f * lull, g = dHow[dK] * (0.55f + 0.45f * even + 0.9f * (1 - even) * rng.uni()) * (0.42f + 0.46f * rr) * (1 - lull * (0.72f - 0.42f * f_min(dBeat, 1.0f))), w = dWhere[dK]; dJit = (rng.uni() - 0.5f) * dGap; dBus[0] += g * w; dBus[1] += g * (1 - w); if (w > 0.6f) dTick += g * 0.5f; dK++;
   }
   // combustion: a blow of half a thousandth of a second, on one side of the block or the other
-  const float hit = clat * (1 - 0.6f * tame); dBlow += clat; clat = 0; { const float len = f_clamp(0.30f * 120 / f_max(rr * 1000 * ncyl, 300), 0.0045f, 0.014f), step = dBlow * f_min(dt * 900, 1.0f); dBlow -= step; dBeat += step - dBeat * f_min(dt / len, 0.5f); } if (hit != 0) { const float w = 0.25f + 0.5f * rng.uni(); const float h = hit * (1 - 0.55f * lull); dHit[0] += h * w; dHit[1] += h * (1 - w); }
+  const float hit = clat * (1 - 0.6f * tame); dBlow += clat; clat = 0; const float ham = f_step(2.7f, 1.3f, rr) * dClunk;
+  if (hit != 0 && dWho < ncyl) { const float a = f_sqrt(f_abs(hit) * (dMain ? 0.5f : 0.12f)) * ham * dKa[dWho]; for (int m = 0; m < 6; m++) dKi[m] += a * dKg[dWho][m]; if (dMain) dLate = a * 0.5f, dLateT = 0.0055f, dLateW = dWho; }
+  if (dLateT > 0 && (dLateT -= dt) <= 0) for (int m = 0; m < 4; m++) dKi[m] -= dLate * dKg[dLateW][m];      // the piston that crosses the bore and lands on the other side
+  float knock = 0; for (int m = 0; m < 6; m++) { const float a = dKr[m], b = dKi[m]; dKr[m] = (a * dKc[m] + b * dKs[m]) * dKd[m]; dKi[m] = (b * dKc[m] - a * dKs[m]) * dKd[m]; knock += dKr[m]; }
+  { const float len = f_clamp(0.30f * 120 / f_max(rr * 1000 * ncyl, 300), 0.0045f, 0.014f), step = dBlow * f_min(dt * 900, 1.0f); dBlow -= step; dBeat += step - dBeat * f_min(dt / len, 0.5f); } if (hit != 0) { const float w = 0.25f + 0.5f * rng.uni(); const float h = hit * (1 - 0.55f * lull); dHit[0] += h * w; dHit[1] += h * (1 - w); }
   const float a = f_abs(dBus[0]) + f_abs(dBus[1]) + 2.2f * (dHit[0] + dHit[1]); dRing += (a - dRing) * f_min(dt * (a > dRing ? 2500 : 75), 1.0f);      // the bonnet, the road and the walls keep it alive for a moment
-  const float puff = noise() * nzS * (dBeat + 0.16f) * lull * D_BEAT;
+  const float puff = noise() * nzS * (dBeat + 0.16f - 0.06f * dClunk) * lull * D_BEAT * (1 - 0.45f * dClunk);
   const float x0 = puff + dBus[0] + 2.1f * dHit[0] + noise() * nzS * dRing * 0.30f, x1 = puff + dBus[1] + 2.1f * dHit[1] + noise() * nzS * dRing * 0.30f, x2 = x0 + dTick * noise();
   { const float kb = f_min(dt * (7000 - 4200 * lull), 0.9f), kh = f_min(dt * (3200 - 1500 * lull), 0.9f); dBus[0] -= dBus[0] * kb; dBus[1] -= dBus[1] * kb; dHit[0] -= dHit[0] * kh; dHit[1] -= dHit[1] * kh; } dTick -= dTick * f_min(dt * 5000, 0.9f);
   // the block: slow modes moved by the pressure itself, quick ones by the blows
   dPush += (push - dPush) * f_min(dt * TAU * 700, 1.0f); push = dPush;
   const float deep = (puff + (dHit[0] + dHit[1]) * lull * 0.5f) * 2.6f; float y = (dMode[0].run(push) * 1.0f + dMode[1].run(push + deep) * 1.8f + dMode[2].run(push + deep) * 1.9f) * 3.2f * (1 + 1.7f * f_clamp(1.7f - rr, 0, 1));      // at idle the engine shakes on its mounts
   static const float g[DM] = {0, 0, 0, 1.7f, 1.45f, 1.1f, 0.85f, 0.42f, 0.24f, 0.15f}; static const float dull[DM] = {1, 1, 1, 1.6f, 1.4f, 1.1f, 0.75f, 0.48f, 0.28f, 0.16f}; for (int i = 3; i < DM; i++) y += (1 + lull * (dull[i] - 1)) * dMode[i].run((i > 7 ? x2 : i & 1 ? x0 : x1) + (i < 5 ? push * 0.22f : 0.0f)) * g[i] * 9;
-  return y;
+  return y + knock * D_HAM;
 }
 
 // ---------------------------------------------------------------- the voice of a turbo or a supercharger, on a channel of its own
