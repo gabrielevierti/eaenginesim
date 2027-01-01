@@ -40,4 +40,8 @@
   /* live controls */ \
   X(throttle, 0) X(ignition, 1) X(starter, 0) X(mode, 0) X(gear, 0) X(brake, 0) X(holdRpm, 3000) X(clutchIn, 0) X(load, 0) X(loadJ, 0) \
   /* what a game knows about the car (eaes_update) */ \
-  X(driveW, 0) X(clutchPed, 0) X(assist, 1) X(torqueCut, 0) X(revLimit, 0) X(ram, 0) X(gearNo, 0) X(gearWhine, 0)
+  X(driveW, 0) X(clutchPed, 0) X(assist, 1) X(torqueCut, 0) X(revLimit, 0) X(ram, 0) X(gearNo, 0) X(gearWhine, 0) \
+  /* milliseconds of a change down when it is not like the one up (a bike with a quickshifter only for going up), two gears ready at once (MotoGP since 2011), how hard the change bites, how loud the dogs of the gearbox are, dry clutch */ \
+  X(shiftDn, 0) X(seamless, 0) X(kick, 0) X(dogs, 0) X(dryClutch, 0) \
+  /* traction control inside the engine: most torque allowed right now (0 none), speed at which the clutch may slip off the line, how much of the job is done by skipping sparks */ \
+  X(torqueMax, 0) X(slipRpm, 0) X(tcBite, 0)

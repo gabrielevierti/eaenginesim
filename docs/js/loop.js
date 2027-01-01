@@ -3,10 +3,10 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, +x || 0));
 
 // What the car is doing -> what the simulation needs. Speeds in m/s, wheelSpeed in rad/s, gearRatio = gearbox x final drive,
 // airSpeed = speed through the air, torqueCut = share of the explosions to skip (traction control),
-// revLimit = a lower rev limit (launch control, pit lane), 0 for the engine's own. Everything has a default.
-export function toEngine({ throttle = 0, clutch = 0, gear = 1, assist = true, torqueCut = 0, revLimit = 0, gearRatio = 0, efficiency = 0.92, wheelSpeed = 0, airSpeed = 0, airTemperature = 20, airPressure = 1.013 } = {}) {
+// revLimit = a lower rev limit (launch control, pit lane), 0 for the engine's own, torqueMax = Nm at the crank that the tyres can take (0 no limit), clutchRpm = where the clutch slips off the line. Everything has a default.
+export function toEngine({ throttle = 0, clutch = 0, gear = 1, assist = true, torqueCut = 0, revLimit = 0, gearRatio = 0, efficiency = 0.92, wheelSpeed = 0, airSpeed = 0, airTemperature = 20, airPressure = 1.013, torqueMax = 0, clutchRpm = 0 } = {}) {
   const ratio = gear ? Math.abs(gearRatio) * (gear < 0 ? -1 : 1) : 0, air = clamp(Math.abs(airSpeed), 0, 200);
-  return { ratio, efficiency: clamp(efficiency, 0.3, 1), set: { mode: 4, throttle: clamp(throttle, 0, 1), clutchPed: clamp(clutch, 0, 1), assist: assist ? 1 : 0, torqueCut: clamp(torqueCut, 0, 1), revLimit: clamp(revLimit, 0, 30000), gearNo: gear, driveW: clamp(wheelSpeed * ratio, -3000, 3000), ram: 0.3 * air * air, ambT: clamp(airTemperature + 273.15, 200, 345), ambP: clamp(airPressure, 0.35, 1.3) } };
+  return { ratio, efficiency: clamp(efficiency, 0.3, 1), set: { mode: 4, throttle: clamp(throttle, 0, 1), clutchPed: clamp(clutch, 0, 1), assist: assist ? 1 : 0, torqueCut: clamp(torqueCut, 0, 1), revLimit: clamp(revLimit, 0, 30000), torqueMax: clamp(torqueMax, 0, 1e5), slipRpm: clamp(clutchRpm, 0, 30000), gearNo: gear, driveW: clamp(wheelSpeed * ratio, -3000, 3000), ram: 0.3 * air * air, ambT: clamp(airTemperature + 273.15, 200, 345), ambP: clamp(airPressure, 0.35, 1.3) } };
 }
 
 // What the simulation measured -> what the engine does to the car. T(name) reads a measurement.

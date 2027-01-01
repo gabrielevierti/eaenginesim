@@ -15,14 +15,14 @@ export function drive(c) {
     const t = f * dt, G = phase === 2 ? 0 : 1, B = phase === 0 || phase === 2 ? 1 : 0; gas += (G - gas) * Math.min(1, dt * 18); brake += (B - brake) * Math.min(1, dt * 18);
     const out = tele && link ? fromEngine(k => tele[names.indexOf(k)], link, p.inertia, spec.cyl.length, o) : o; if (phase === 2 && f % 22 === 0) car.down(); car.step(dt, out, { throttle: gas, brake }); link = toEngine(car.input(gas)); h.message({ t: 'set', v: { ...link.set, ignition: 1, starter: 0 } }); acc += sr / 60 / 128; const n = acc | 0; acc -= n; run(n);
     if (!t100 && car.timer?.t100) t100 = car.timer.t100; launched = Math.max(launched, car.start); high = Math.max(high, (o.rpm || 0) / p.redline); top = Math.max(top, car.speed);
-    if (phase && car.speed > 4 && !car.start && !car.flow && !car.cvt) { open = o.clutchLock < 0.5 ? open + dt : 0; if (open > worst) { worst = open; when = `${['', 'pulling away', 'braking', 'pulling again'][phase]} in ${car.gear}`; } }
-    if (phase === 0 && t > 1.2) { phase = 1; t0 = t; } else if (phase === 1 && (car.speed > go || t - t0 > 45)) phase = 2; else if (phase === 2 && car.speed < 7) { phase = 3; t0 = t; } else if (phase === 3 && t - t0 > 2.5) return { t100, worst, when, high, launched, top: top * 3.6, running: o.running, gear: car.gear, shift: car.shiftTime, box: car.box, at: car.at };
+    if (phase && car.speed > 4 && !car.start && !car.flow && !car.cvt) { open = o.clutchLock < 0.5 ? open + dt : 0; /* a motorcycle slips its clutch off the line for about a second */ const limit = c.simple.bike && phase !== 2 && car.gear === 1 ? 1.3 : 0; if (open > worst && open > limit) { worst = open; when = `${['', 'pulling away', 'braking', 'pulling again'][phase]} in ${car.gear}`; } }
+    if (phase === 0 && t > 1.2) { phase = 1; t0 = t; } else if (phase === 1 && (car.speed > go || t - t0 > 45)) phase = 2; else if (phase === 2 && car.speed < 7) { phase = 3; t0 = t; } else if (phase === 3 && t - t0 > 2.5) return { t100, worst, when, high, launched, top: top * 3.6, running: o.running, gear: car.gear, shift: car.shiftTime, down: Math.max(car.downTime || 0, car.shiftTime), box: car.box, at: car.at };
   }
-  return { t100, worst, when, high, launched, top: top * 3.6, running: o.running, stuck: true, shift: car.shiftTime, box: car.box, at: car.at };
+  return { t100, worst, when, high, launched, top: top * 3.6, running: o.running, stuck: true, shift: car.shiftTime, down: Math.max(car.downTime || 0, car.shiftTime), box: car.box, at: car.at };
 }
 const list = (only.length ? CARS.filter(c => only.includes(c.id)) : CARS).filter((_, i) => i % part[1] === part[0]);
 for (const c of list) {
-  const r = drive(c), wrong = r.stuck || !r.running || r.worst > (r.box === 'manual' ? 2 : 1) * r.shift + 0.3 || r.high > 1.09 || (!c.simple.cvt && !c.ev && !r.launched); if (wrong) bad++;
+  const r = drive(c), wrong = r.stuck || !r.running || r.worst > (r.box === 'manual' ? 2 : 1) * r.down + 0.3 || r.high > 1.09 || (!c.simple.cvt && !c.ev && !r.launched); if (wrong) bad++;
   console.log(`${wrong ? 'CHECK ' : '      '}${c.id.padEnd(32)} 0-100 ${r.t100 ? r.t100.toFixed(1).padStart(5) : '    -'} s   clutch open ${r.worst.toFixed(2)} s ${r.when.padEnd(20)} ${r.box.padEnd(6)} ${(r.shift * 1000).toFixed(0).padStart(3)} ms  leaves at ${String(Math.round(r.at || 0)).padStart(5)}   revs ${(r.high * 100).toFixed(0)}%${r.stuck ? '  did not finish' : ''}${r.running ? '' : '  stalled'}`);
 }
 console.log(`${list.length} cars, ${bad} to check`); process.exit(bad ? 1 : 0);

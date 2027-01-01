@@ -664,7 +664,7 @@ bmw-r-1250-gs|BMW|R 1250 GS|2019|b|b2|102.5 76 12.5 9000|136@7750|143@6250|249 2
 yamaha-yzf-r1|Yamaha|YZF-R1|2020|b|i4x|79 50.9 13 14500|200@13500|112@11500|199 299|place=mid bike=1 box=seq |idle=1250 itb=1
 yamaha-mt-07|Yamaha|MT-07|2021|b|i2|80 68.6 11.5 10000|73@8750|67@6500|184 205|place=mid bike=1 box=seq |idle=1300 itb=1
 yamaha-mt-09|Yamaha|MT-09|2021|b|i3|78 62.1 11.5 11200|119@10000|93@7000|189 225|place=mid bike=1 box=seq |idle=1250 itb=1
-kawasaki-ninja-h2|Kawasaki|Ninja H2|2015|b|i4|76 55 8.5 14000|200@11000|134@10500|238 300|place=mid bike=1 box=seq air=super boost=0.9|idle=1200 scKind=4 itb=1
+kawasaki-ninja-h2|Kawasaki|Ninja H2|2015|b|i4|76 55 8.5 14000|200@11000|134@10500|238 300|place=mid bike=1 box=seq air=super boost=0.9|idle=1200 scKind=4 itb=1 bov=0
 kawasaki-z900|Kawasaki|Z900|2020|b|i4|73.4 56 11.8 11000|125@9500|99@7700|212 240|place=mid bike=1 box=seq |idle=1150 itb=1
 suzuki-hayabusa|Suzuki|Hayabusa|2021|b|i4|81 65 12.5 11000|190@9700|150@7000|264 299|place=mid bike=1 box=seq |idle=1150 itb=1
 honda-cbr-600-rr|Honda|CBR600RR|2007|b|i4|67 42.5 12.2 15000|120@13500|66@11250|186 260|place=mid bike=1 box=seq |idle=1350 itb=1
@@ -719,6 +719,19 @@ rolls-royce-phantom lexus-is-f lexus-lc-500 ford-f-150-raptor cadillac-ct5-v-bla
 const boxOf = (id, o) => o.box || Object.keys(BOX).find(k => BOX[k].has(id)) || 'manual';
 const shiftOf = (box, id, cls, year) => box === 'dct' ? (cls === 's' ? 150 : cls === 'p' ? 180 : 240) : box === 'seq' ? (cls === 'm' && year > 2010 ? 30 : cls === 'b' ? (year > 2014 ? 90 : 160) : 60) : box === 'amt' ? (id.startsWith('smart-') ? 700 : id === 'lamborghini-aventador-svj' ? 170 : 260) : box === 'auto' ? (cls === 'd' || year < 2010 ? 420 : 300) : cls === 'r' ? 260 : year < 1975 ? 620 : cls === 'c' ? 480 : cls === 'd' ? 520 : cls === 's' ? 380 : 400;
 
+// How motorcycles change gear. Milliseconds up, milliseconds down, hand on the clutch (2) or electronics (0), how loud the dogs bite.
+// seamless: MotoGP since 2011-13, two gears ready at once and no pause in the push. quick: ignition cut going up and a blip by itself going down. up: only going up. The others pull the clutch.
+const HANDS = { seamless: [30, 45, 0, 0.45], gp: [45, 150, 0, 0.6], quick: [50, 85, 0, 0.7], up: [60, 250, 0, 0.8], sport: [230, 270, 2, 0.8], road: [300, 330, 2, 0.95], slow: [420, 440, 2, 1.3] };
+const BIKE = { 'ducati-panigale-v4': 'quick', 'aprilia-rsv4-rr': 'up', 'bmw-s-1000-rr': 'quick', 'bmw-r-1250-gs': 'quick', 'yamaha-yzf-r1': 'quick', 'yamaha-mt-09': 'quick', 'kawasaki-ninja-h2': 'up', 'suzuki-hayabusa': 'quick', 'triumph-street-triple-rs': 'quick', 'ktm-1290-super-duke-r': 'quick',
+  'ducati-916': 'sport', 'honda-cbr-600-rr': 'sport', 'kawasaki-z900': 'sport', 'ktm-690-duke': 'sport', 'yamaha-mt-07': 'road', 'honda-cb-750-four': 'road', 'triumph-bonneville-t120': 'road', 'honda-gold-wing': 'road', 'royal-enfield-classic-350': 'slow', 'harley-davidson-fat-bob-114': 'slow' };
+// Gearboxes of road bikes, first to last. Compared with makers' documents: the BMW, the Panigale, the CBR, the CB750 and the first four of the R1. The others from memory. Whoever is not here has the steps of a usual six-speed.
+const STEPS = { 'bmw-s-1000-rr': '2.647 2.091 1.727 1.500 1.360 1.261', 'ducati-panigale-v4': '2.714 2.118 1.737 1.524 1.364 1.250', 'honda-cbr-600-rr': '2.750 2.000 1.666 1.444 1.304 1.208', 'honda-cb-750-four': '13.99 9.54 7.45 6.14 5.26', 'yamaha-yzf-r1': '2.600 2.176 1.842 1.579 1.381 1.250',
+  'yamaha-mt-07': '2.846 2.125 1.632 1.300 1.091 0.964', 'yamaha-mt-09': '2.571 1.947 1.619 1.381 1.190 1.037', 'suzuki-hayabusa': '2.615 1.938 1.526 1.285 1.136 1.043', 'kawasaki-z900': '2.692 2.059 1.650 1.409 1.222 1.034', 'kawasaki-ninja-h2': '3.188 2.526 2.045 1.727 1.524 1.348',
+  'royal-enfield-classic-350': '2.615 1.706 1.300 1.040 0.875', 'harley-davidson-fat-bob-114': '3.34 2.31 1.72 1.39 1.18 1.00', 'aprilia-rsv4-rr': '2.600 2.063 1.700 1.455 1.308 1.222' };
+// How hard a car changes gear under full gas: a crack in the exhaust, a thump in the back. Robots with one clutch are the roughest, then the racing maps of the twin clutches.
+const KICK = { 'audi-r8-v10': 1, 'lamborghini-aventador-svj': 1, 'lamborghini-huracan-evo': 0.95, 'lamborghini-murcielago-lp640': 0.9, 'lamborghini-gallardo-lp560': 0.95, 'ferrari-enzo': 0.95, 'ferrari-599-gtb': 0.85, 'ferrari-f430': 0.85, 'bmw-m5-e60': 0.95, 'lexus-lfa': 0.9, 'pagani-huayra': 0.85, 'mercedes-amg-gt-r': 0.8, 'porsche-911-gt3-rs': 0.85, 'nissan-gt-r': 0.75, 'audi-rs-3': 0.7, 'mercedes-amg-a-45-s': 0.7, 'hyundai-i30-n': 0.6, 'alfa-romeo-4c': 0.65, 'mercedes-c-63-amg': 0.5 };
+const kickOf = (id, box, cls, diesel) => diesel ? 0 : KICK[id] ?? (cls === 'r' ? (box === 'manual' ? 0.5 : 0.9) : box === 'amt' ? 0.75 : box === 'dct' ? { s: 0.7, p: 0.4, d: 0 }[cls] ?? 0.3 : box === 'auto' ? { s: 0.25, p: 0.15 }[cls] ?? 0 : { s: 0.3, p: 0.2, c: 0.2 }[cls] ?? 0);
+
 const words = s => Object.fromEntries(s.trim().split(/\s+/).filter(Boolean).map(w => { const [k, v] = w.split('='); return [k, isNaN(+v) ? v : +v]; }));
 export const CARS = TABLE.trim().split('\n').map(line => {
   const [id, brand, model, year, cls, layout, eng, pw, tq, veh, opt, par] = line.split('|'), [bore, stroke, cr, redline] = eng.split(' ').map(Number);
@@ -736,6 +749,10 @@ export const CARS = TABLE.trim().split('\n').map(line => {
   const v = top / 3.6, cda = +Math.min(cls === 'r' ? 1.1 : 0.75, Math.max(o.bike ? 0.2 : 0.5, (ps * 735.5 * 0.87 - 0.012 * mass * 9.81 * v) / (0.6 * v ** 3))).toFixed(2);
   const box = o.cvt ? 'cvt' : boxOf(id, o); simple.box = box;
   simple.fix = { bore, stroke, cr, redline, mass, cda, shiftKind: box === 'auto' ? 1 : box === 'manual' ? 2 : 0, shiftMs: shiftOf(box, id, cls, +year), ...lim, ron, ...words(par), ...(FIT[id] || {}) };
+  if (o.bike && !o.cvt) {
+    const how = BIKE[id] || (+year >= 2013 ? 'seamless' : 'gp'), [up, dn, hand, dogs] = HANDS[how]; Object.assign(simple.fix, { shiftMs: up, shiftDn: dn, shiftKind: hand, dogs, tcBite: cls === 'm' ? 1 : hand || +year < 2009 ? 0.35 : 0.7, ...(how === 'seamless' ? { seamless: 1 } : {}), ...(cls === 'm' || id === 'ducati-916' ? { dryClutch: id.startsWith('ducati') ? 1 : 0.5 } : {}) });
+    const st = STEPS[id] && STEPS[id].split(' ').map(Number); if (st) { const top6 = redline * Math.PI / 30 * 0.31 / (top / 3.6) / 1.02 / 4, last = st[st.length - 1]; simple.fix.finalG = 4; simple.fix.gears = st.length; st.forEach((k, i) => (simple.fix['g' + (i + 1)] = +(top6 * k / last).toFixed(3))); }
+  } else { const kick = kickOf(id, box, cls, diesel); if (kick) simple.fix.kick = kick; if (box === 'dct' && cls === 's') simple.fix.shiftMs = Math.round(150 - 60 * kick); if (kick && box === 'dct' && cls !== 's') simple.fix.shiftMs = Math.round(simple.fix.shiftMs * (1 - 0.3 * kick)); }
   if (simple.fix.boost) simple.boost = simple.fix.boost;
   if (simple.fix.vvt) simple.fix.vvtLo = Math.round(redline * 0.028) * 10;
   return { id, brand, model, year: +year, cls, layout: L, cc, ps, psAt, nm: +nm, nmAt, nmTo: nmTo || 0, byHand: /headFlow=/.test(par), own: words(par), down: o.down ?? { s: 0.4, r: 1.2, b: 0 }[cls] ?? 0.1, simple };

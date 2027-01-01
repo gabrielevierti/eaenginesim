@@ -116,6 +116,9 @@ typedef struct eaes_input {
   float air_speed;                    /* m/s through the air: head wind added, slipstream taken away. Pushes air into the intake */
   float air_temperature;              /* degrees Celsius */
   float air_pressure;                 /* bar: 1.013 at the sea, 0.80 at 2000 m */
+  /* traction control inside the engine, quicker than any game loop */
+  float torque_max;                   /* Nm at the crank that the tyres can take right now, 0 = no limit */
+  float clutch_rpm;                   /* with torque_max: revs at which the clutch slips off the line, 0 = it finds its own */
 } eaes_input;
 typedef struct eaes_output {
   float rpm;

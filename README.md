@@ -12,7 +12,7 @@ It is also an engine for car games: the game says what the car is doing, EAEngin
 
 ## Real cars
 
-669 of them, from 102 makes and from 1908 to 2027: cars, MotoGP bikes, road motorcycles and electric cars. Search them by name, make, year or kind of engine.
+669 of them, from 102 makes and from 1908 to 2027: cars, MotoGP bikes, road motorcycles and electric cars. Search them by name, make, year or kind of engine, or combine the filters: fuel, air, cylinders, shape, drive, gearbox, year and power.
 
 - **Supercars**: Ferrari Monza SP2, 812 Superfast and Competizione, Daytona SP3, F40, LaFerrari and F80, Porsche 911 GT3 RS and Carrera GT, Lamborghini Miura, Aventador SVJ and Temerario, McLaren F1, GMA T.50, Aston Martin Valkyrie, Koenigsegg, Pagani, the V16 of the Bugatti Tourbillon.
 - **Everyday cars**: small petrol engines, diesels and hybrids of the big makers, pick-ups, vans, and two trucks.
@@ -44,8 +44,11 @@ Brake and gas are two equal pedals: the higher you press, the more you ask. Use 
 
 - One lever for everything: N, then the gears. + goes up from neutral to first and on, − comes back; it reaches neutral only when the car is almost still.
 - Every car changes gear the way its kind of gearbox does. The times are typical of each kind, not measured car by car. A twin clutch takes 150 to 240 ms, a single-clutch robot 170 to 700, a racing sequential 60. An automatic with a torque converter slides from one gear to the next without letting go. By hand the foot lifts, the lever moves, the gas comes back: from a quarter of a second in a racing car to six tenths in a car of the Sixties.
+- Hard changes are hard. Sports cars with a single or a twin clutch give the spark back on a full pipe: a crack from the exhaust and a thump through the body, strongest on the Lamborghinis, the Audi R8 and the BMW M5 V10 (`kick` in the library).
+- Motorcycles have gearboxes of their own: seamless on the modern MotoGP bikes, racing quickshifter, quickshifter both ways or only up, and by foot with the clutch. You hear the dogs engage, the clunk from neutral to first, and the dry clutch of the old Ducatis. The ratios of 5 bikes come from makers' documents, those of the others are from memory.
+- The Kawasaki Ninja H2 chirps when you close the gas and between gears, as the air turns back through its supercharger.
 - The automatic mode watches your foot: a light one changes early, a heavy one near the red line, and under braking it goes down with a blip. − and + work in automatic too; after a few seconds it goes back to choosing by itself. A lower gear that would over-rev the engine waits until the car is slow enough.
-- Traction control lets the tyres slide just enough to pull at their best, instead of stopping the car.
+- Traction control lets the tyres slide just enough to pull at their best, instead of stopping the car. On motorcycles it lives in the engine: it skips sparks in a regular beat, and you hear it stutter.
 - Exhaust: factory, valves closed, valves open, or a straight pipe without catalyst, switched while the engine runs. The freer it is, the more it crackles on the overrun, between gears and after the blip of a downshift. In the library it is `eaes_set_exhaust()`.
 - TC switches the traction control off: the wheels spin and the engine runs up to its limiter. Standing still, brake and gas together make a burnout. The squeal of the tyres belongs to this page only (`tyres.js`, volume in the Road tab; the recording is "Car tire squeal skid loop" by audible-edge, Tom Haigh, [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/), from [OpenGameArt](https://opengameart.org/content/car-tire-squeal-skid-loop)): the engine library makes engine sound and nothing else.
 - Launch control: standing still, brake and gas together, then release the brake. Or one tap on Launch and one on Go. Each car leaves in its own way: the speed of the engine depends on torque, weight, grip and driven wheels, from under 2,000 rpm for a diesel to about 10,000 for a MotoGP bike. Twin clutches and robots hold it electronically, a manual is held by foot and wavers a little, an automatic pushes against its own brakes. The stopwatch gives 0-100, 0-200 and 400 metres.

@@ -32,7 +32,7 @@ public class EAEngineSim : MonoBehaviour
     public struct Input
     {
         public float throttle, clutch; public int gear, assist;
-        public float torqueCut, revLimit, gearRatio, wheelSpeed, efficiency, airSpeed, airTemperature, airPressure;
+        public float torqueCut, revLimit, gearRatio, wheelSpeed, efficiency, airSpeed, airTemperature, airPressure, torqueMax, clutchRpm;
         public static Input Default { get { Input i; eaes_input_init(out i); return i; } }
     }
     /// What the engine does to the car.

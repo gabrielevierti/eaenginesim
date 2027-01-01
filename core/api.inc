@@ -70,7 +70,7 @@ struct eaes_engine {
   float rate; int quality, div;
   // what the game asks for, read by the audio thread
   std::atomic<float> throttle, rpm, loadNm, loadJ, mix[EAES_SOURCES]; std::atomic<int> drive, on, wantQuality;      // drive: 0 against a load, 1 follows a speed, 2 whole car
-  std::atomic<float> in[11]; float eff, ratio;
+  std::atomic<float> in[13]; float eff, ratio;
   std::mutex guard;                                  // held only while an engine is swapped
   // starting sequence, loudness, resampling between the simulation and the output
   int pipeAt; float pipeWas[9];                      // the exhaust as it left the factory, while another one is on
@@ -179,9 +179,9 @@ void eaes_set_mix(eaes_engine* s, int k, float v) { if (k >= 0 && k < EAES_SOURC
 void eaes_input_init(eaes_input* i) { *i = eaes_input(); i->assist = 1; i->efficiency = 0.92f; i->air_temperature = 20; i->air_pressure = 1.013f; }
 void eaes_update(eaes_engine* s, const eaes_input* i) {
   const int gear = i->gear < -1 ? -1 : i->gear > 12 ? 12 : i->gear; const float G = gear ? (gear < 0 ? -1.0f : 1.0f) * f_abs(s_ok(i->gear_ratio, -200, 200)) : 0, air = f_abs(s_ok(i->air_speed, -200, 200)), eff = s_ok(i->efficiency, 0, 1, 0.92f);
-  const float v[11] = {s_ok(s_ok(i->wheel_speed, -2000, 2000) * G, -3000, 3000), s_ok(i->clutch, 0, 1), i->assist ? 1.0f : 0.0f, (float)gear, G, eff > 0.3f ? eff : 0.92f,
-    0.3f * air * air, s_ok(i->air_temperature + 273.15f, 200, 345, 293), s_ok(i->air_pressure, 0.35f, 1.3f, 1.013f), s_ok(i->torque_cut, 0, 1), s_ok(i->rev_limit, 0, 30000)};      // half of the wind's pressure reaches the intake
-  for (int k = 0; k < 11; k++) s->in[k].store(v[k], std::memory_order_relaxed);
+  const float v[13] = {s_ok(s_ok(i->wheel_speed, -2000, 2000) * G, -3000, 3000), s_ok(i->clutch, 0, 1), i->assist ? 1.0f : 0.0f, (float)gear, G, eff > 0.3f ? eff : 0.92f,
+    0.3f * air * air, s_ok(i->air_temperature + 273.15f, 200, 345, 293), s_ok(i->air_pressure, 0.35f, 1.3f, 1.013f), s_ok(i->torque_cut, 0, 1), s_ok(i->rev_limit, 0, 30000), s_ok(i->torque_max, 0, 1e5f), s_ok(i->clutch_rpm, 0, 30000)};      // half of the wind's pressure reaches the intake
+  for (int k = 0; k < 13; k++) s->in[k].store(v[k], std::memory_order_relaxed);
   s->throttle = s_ok(i->throttle, 0, 1); s->drive = 2;
 }
 void eaes_get_output(const eaes_engine* s, eaes_output* o) {
@@ -214,8 +214,8 @@ static void s_raw(eaes_engine* s, float* const ch[5], int n) {
   if (!on) P[P_starter] = 0;
   const int drive = s->drive, follow = drive == 1 && on == 2; P[P_mode] = drive == 2 ? 4.0f : follow ? 3.0f : 0.0f; if (follow) P[P_holdRpm] = s->rpm;
   if (drive == 2) {
-    static const int to[11] = {P_driveW, P_clutchPed, P_assist, P_gearNo, -1, -1, P_ram, P_ambT, P_ambP, P_torqueCut, P_revLimit};
-    for (int k = 0; k < 11; k++) { const float v = s->in[k]; if (to[k] >= 0) P[to[k]] = v; else if (k == 4) s->ratio = v; else s->eff = v; }
+    static const int to[13] = {P_driveW, P_clutchPed, P_assist, P_gearNo, -1, -1, P_ram, P_ambT, P_ambP, P_torqueCut, P_revLimit, P_torqueMax, P_slipRpm};
+    for (int k = 0; k < 13; k++) { const float v = s->in[k]; if (to[k] >= 0) P[to[k]] = v; else if (k == 4) s->ratio = v; else s->eff = v; }
   } else P[P_ram] = 0;
   auto run = [&](int k) { if (e.run(k) < 0 && s->on) { e.omega = P[P_idle] * 0.104719755f; e.running = 1; } };        // numbers out of range: start again from idle
   if (s->div == 1) { run(n); for (int i = 0; i < n; i++) { ch[0][i] = e.outEx[0][i]; ch[1][i] = e.outEx[1][i]; ch[2][i] = e.outIn[i]; ch[3][i] = e.outMe[i]; ch[4][i] = e.outBo[i]; } return; }

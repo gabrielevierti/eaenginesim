@@ -55,6 +55,8 @@ eaes_render(e, buffer, frames, 2);               // interleaved, about -1..1
 | `wheel_speed`, `gear_ratio` | The engine is tied to the wheels by a clutch with springs. Wheelspin makes the revs jump, a locked wheel drags them down, a bump that lightens the wheels is heard. |
 | `clutch`, `gear`, `assist` | With `assist` the clutch slips off the line and never stalls, and a change of `gear` is carried out the way that car does it (see Gearboxes). Set it to 0 and the driver does everything, stalling included. |
 | `torque_cut` | Skips a share of the explosions, right now. For traction control: quicker than the throttle, and you hear it. |
+| `torque_max` | The most torque the tyre can hold, at the crank, in Nm. The engine keeps itself under it with the gas and by skipping sparks: a traction control that works inside the audio step, smoother than one that runs once a frame. 0 is off. |
+| `clutch_rpm` | The speed at which the clutch slips off the line while `torque_max` is on. 0 leaves it to the engine. |
 | `rev_limit` | A lower rev limit for as long as you want: launch control with the clutch pressed, pit lane limiter, an engine that is overheating. 0 is the engine's own. |
 | `air_speed` | Pushes a little more air into the intake. |
 | `air_temperature`, `air_pressure` | Thin mountain air: less power, a different voice, more work for the turbo. |
@@ -70,6 +72,17 @@ The cars of the list know their own gearbox. For yours, set two numbers:
 | 2 | By hand: gas off, clutch down, lever, clutch up, gas on. |
 
 `"shiftMs"` is how long it takes, 30 to 1500 ms. While it lasts `out.shifting` is 1: wait for the end before asking for another gear.
+
+More numbers, all optional:
+
+| Parameter | What it does |
+| --- | --- |
+| `shiftDn` | Time of a change down, if it differs from the one up. Above 120 ms it is done by hand. |
+| `seamless` | 1: the next gear is in before the last one leaves. Hardly any pause. |
+| `kick` | 0 to 1: how violent the change is. Crack from the exhaust, thump through the body, a clutch that bites. |
+| `dogs` | The clack of the gears of a motorcycle or a racing box. |
+| `dryClutch` | The rattle of a dry clutch when it is open. |
+| `tcBite` | How much of the traction control you hear. |
 
 ### Moving the wheels
 
