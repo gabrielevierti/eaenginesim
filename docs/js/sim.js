@@ -1,6 +1,7 @@
 // Thin wrapper around the WebAssembly core. The same file runs in the audio thread,
 // in the dyno workers and in the Node tests.
 
+const LIVE = new Set(['throttle', 'ignition', 'starter', 'mode', 'gear', 'brake', 'holdRpm', 'clutchIn', 'load', 'loadJ', 'driveW', 'clutchPed', 'assist', 'torqueCut', 'revLimit', 'ram', 'gearNo', 'torqueMax', 'slipRpm', 'cellMm', 'ambT', 'ambP']);      // these belong to the driver and to the day
 export class Sim {
   constructor(bytes, sampleRate = 48000) {
     const mod = bytes instanceof WebAssembly.Module ? bytes : new WebAssembly.Module(bytes);
@@ -13,6 +14,7 @@ export class Sim {
     this.tnames = [];
     for (let i = 0; i < this.x.es_tele_count(); i++) this.tnames.push(this.str(this.x.es_tele_name(i)));
     this.P = this.f32(this.x.es_params(), this.x.es_param_count());
+    this.base = this.P.slice();
     this.T = this.f32(this.x.es_tele(), this.tnames.length);
     this.C = this.f32(this.x.es_cyl(), 16 * 4);
     this.out = [0, 1, 2, 3, 4].map(c => this.f32(this.x.es_out(c), 512));
@@ -24,6 +26,8 @@ export class Sim {
   get(name) { return this.P[this.names[name]]; }
   // spec = { params: {name: value}, cyl: [{bank, fire, line, group}] }
   load(spec, keep = false) {
+    // what this engine does not mention goes back to its first value: nothing of the engine before it may stay (an electric motor, the gearbox of a bike)
+    for (const k in this.names) if (!LIVE.has(k)) this.set(k, this.base[this.names[k]]);
     for (const k in spec.params) this.set(k, spec.params[k]);
     this.set('ncyl', spec.cyl.length);
     spec.cyl.forEach((c, i) => this.C.set([c.bank, c.fire, c.line, c.group], i * 4));

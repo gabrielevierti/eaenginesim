@@ -44,10 +44,10 @@ function change(fn, { commit = true } = {}) {
 }
 function restore(s) { const old = spec; state = JSON.parse(s); lastSnap = s; spec = toSpec(state); applied(old, true); }
 function applied(old, full) {
-  const diff = Object.keys(spec.params).filter(k => spec.params[k] !== old.params[k]), topo = JSON.stringify(spec.cyl) !== JSON.stringify(old.cyl);
-  if (topo || diff.length) {
+  const diff = [...new Set([...Object.keys(spec.params), ...Object.keys(old.params)])].filter(k => spec.params[k] !== old.params[k]), topo = JSON.stringify(spec.cyl) !== JSON.stringify(old.cyl);
+  if (topo || diff.length || clean) {
     const live = !topo && diff.every(k => LIVE.has(k)), tune = !topo && !live && diff.every(k => LIVE.has(k) || RETUNE.has(k));
-    if (live || tune) audio.post({ t: 'set', v: Object.fromEntries(diff.map(k => [k, spec.params[k]])), retune: tune }); else loadEngine(topo);
+    if ((live || tune) && !clean && diff.every(k => k in spec.params)) audio.post({ t: 'set', v: Object.fromEntries(diff.map(k => [k, spec.params[k]])), retune: tune }); else loadEngine(topo);
     later('dyno', runDyno, 260);
   }
   if (full) build(); else refresh();
@@ -60,7 +60,8 @@ let auto = 0, tele = null, wave = null, running = false, wanted = false, gas = 0
 const audio = new Audio(onAudio);
 function specFor() { return { params: { ...spec.params }, cyl: spec.cyl }; }
 function controls() { return { throttle: gas, ignition: wanted ? 1 : 0, starter: crankT > 0 ? 1 : 0, mode: pull || holdRpm ? 2 : 4, clutchIn: 0, holdRpm: pull ? pull.rpm : holdRpm || 3000 }; }
-function loadEngine(topo) { later('load', () => audio.post({ t: 'load', spec: specFor(), keep: !topo || running, live: controls() }), 40); told = ''; }
+let clean = false;      // another vehicle: nothing of the old engine is carried over
+function loadEngine(topo) { later('load', () => (audio.post({ t: 'load', spec: specFor(), keep: !clean && (!topo || running), live: controls() }), clean = false), 40); told = ''; }
 const push = () => { told = ''; if (pull || holdRpm) audio.post({ t: 'set', v: { ...controls(), ram: 0, roadVol: 0, windVol: 0, gearNo: 0, driveW: 0, revLimit: 0, torqueCut: 0, ambT: spec.params.ambT, ambP: spec.params.ambP } }); else audio.post({ t: 'set', v: { starter: crankT > 0 ? 1 : 0, ignition: wanted ? 1 : 0 } }); };
 // The page is a small game: the car, in neutral or in gear, says what it is doing, the engine answers with the torque for its wheels.
 const weather = () => ({ airTemperature: 20 - road.height * 0.0065, airPressure: 1.013 * Math.pow(1 - road.height / 44330, 5.255) }), answer = {};
@@ -136,7 +137,7 @@ function frame(now) {
   if (pull) { pull.t += dt; pull.rpm = Math.min(pull.from + (pull.to - pull.from) * Math.max(0, pull.t - 0.8) / pull.dur, pull.to); gas = 1; if (pull.rpm >= pull.to) { pull = null; gas = 0; say('hintGas'); } push(); }
   else if (!holdRpm) drive(dt * slow); else if (gas !== g0) push();
   for (const [id, v, v0] of [['pedal', gas, g0], ['brake', brake, b0]]) if (v !== v0) { const f = $(id); f.firstElementChild.style.height = v * 100 + '%'; f.setAttribute('aria-valuenow', Math.round(v * 100)); }
-  if (crankT) { const s = now - crankT; if ((tele && running && tele.rpm > spec.params.idle * 0.75 && s > 500) || s > 4500) { crankT = 0; push(); say(running ? (car && !car.neutral ? 'hintRoad' : 'hintGas') : 'stalled'); if (!running) { wanted = false; drawStart(); } } }
+  if (crankT) { const s = now - crankT; if ((tele && running && (tele.rpm > spec.params.idle * 0.75 || spec.params.evKw > 0) && s > 500) || s > 4500) { crankT = 0; push(); say(running ? (car && !car.neutral ? 'hintRoad' : 'hintGas') : 'stalled'); if (!running) { wanted = false; drawStart(); } } }
   const rpm = tele && audio.ctx ? tele.rpm : 0; needle += (rpm - needle) * Math.min(1, dt * 24);
   if (now - reads > 110) { reads = now; readouts(); }
   if (document.visibilityState === 'visible' && $('stage').getBoundingClientRect().bottom > 0) dials.draw(panel(needle < 15 ? 0 : needle));
@@ -452,7 +453,9 @@ function unpack(txt) {
   const c = src.custom; if (c && ['I', 'V', 'B'].includes(c.kind) && c.n >= 1 && c.n <= 16 && Array.isArray(c.fire) && c.fire.length === c.n) simple.custom = { kind: c.kind, n: c.n | 0, v: +c.v || 0, fire: c.fire.map(x => ((+x || 0) % 720 + 720) % 720) };
   const safe = src => { const out = {}; for (const k in src || {}) { const p = PARAM[k], v = +src[k]; if (p && Number.isFinite(v)) out[k] = p.options ? (p.options.some(q => q[0] === v) ? v : p.options[0][0]) : Math.min(p.max, Math.max(p.min, v)); } return out; }, over = safe(o.o); if (src.fix) { simple.fix = safe(src.fix); if (+src.fix.gears) simple.fix.gears = Math.min(8, Math.max(4, Math.round(+src.fix.gears))); } if (+src.top) simple.top = Math.min(600, Math.max(30, +src.top)); return { name: String(o.n || '').slice(0, 40), simple, over, preset: null, car: carById(o.c) ? o.c : undefined, ...pipe };
 }
-const open = s => { const c = s.car && carById(s.car); if (c) road.down = down(c); car = null; link = null; pull = null; auto = 0; brakeTo = gasTo = 0; fresh = true; change(() => { state = s; }); build(); };
+const open = s => { const c = s.car && carById(s.car); if (c) road.down = down(c); const moving = wanted && car && !car.neutral; car = null; link = null; pull = null; holdRpm = null; auto = 0; brakeTo = gasTo = 0; fresh = clean = true; change(() => { state = s; });
+  // the new engine starts by itself if the old one was on, and the lever stays in gear if it was. An electric motor that stands still has no speed to hand over, so the starter always turns
+  if (wanted) { crankT = performance.now(); car = new Car({ neutral: true }); if (moving) car.to(1); say('cranking'); push(); } build(); };
 const dlg = $('dlg'); dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
 function showGarage() {
   const mine = garage.map((g, i) => el('div', {}, el('button', { on: { click: () => { open(JSON.parse(JSON.stringify(g))); dlg.close(); } } }, g.name, el('small', {}, g.info || '')), el('button', { className: 'del', 'aria-label': `${t('gDel')} ${g.name}`, on: { click: () => { garage.splice(i, 1); save(); showGarage(); } } }, '×')));
