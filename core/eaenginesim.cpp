@@ -1434,12 +1434,13 @@ int run(int frames) {
     // With few cylinders every bang is heard on its own, and no two are alike: a manifold cast around the engine has a longer way
     // and a tighter bend for some of them. It is the growl of an ordinary four; without it the pipe only hums one note.
     if (rough > 0) { const float st = dDeg * grStep; for (int k = 0; k < 3; k++) grain[k].run(st); }
+    const float jetK = diesel ? 1.0f : 0.10f + 0.75f * f_step(900, 4200, omega * 9.5493f);      // at idle an exhaust puffs, it does not hiss
     float raw[2]; exAt = (exAt + 1) & 63;
     for (int l = 0; l < 2; l++) {
       exQ[l] += qEx[l] - exQ[l] * slk; exLine[l][exAt] = exQ[l] * steepA;                  // speed of the gas at the mouth, without its steady part
       float d = f_clamp(steepD + grain[l].d - steepK * exU[l], 2.0f, 60.0f); int i = (int)d; float t = d - i, a = exLine[l][(exAt - i + 1) & 63], b = exLine[l][(exAt - i) & 63], c = exLine[l][(exAt - i - 1) & 63], e = exLine[l][(exAt - i - 2) & 63];
       float u = b + 0.5f * t * (c - a + t * (2 * a - 5 * b + 4 * c - e + t * (3 * (b - c) + e - a))), y = (u - exU[l]) * soundK; exU[l] = u;
-      float n = noise() * nzS * vEx[l] * 0.25e5f * grNz;                                      // the bursts of the jet itself
+      float n = noise() * nzS * vEx[l] * 0.25e5f * grNz * jetK;                                      // the bursts of the jet itself
       exNz[l] += (n - exNz[l]) * nzk; exN2[l] += (exNz[l] - exN2[l]) * nzh;
       if (coarse) y = fill[l].run(y);
       y = edge[l].run(y); if (grMidK > 0) y += grMidK * grMid[l].run(y);
@@ -1462,7 +1463,7 @@ int run(int frames) {
     for (int i = 0; i < ncyl; i++) {
       Cyl& c = cyl[i];
       if (prevSeat[i] > 0 && c.liftIn <= 0) tick += (0.75f + 0.25f * noise()) * seat;
-      if (rough > 0 && prevSeat[i + MAXCYL] <= 0 && c.liftEx > 0) grain[c.line].next(1 + rough * (GR_A * grOut[i] + GR_B * PV(cyclic) * rng.gauss()), rough * sr * 1e-3f * (GR_C * grLate[i] + GR_D * PV(cyclic) * rng.gauss()));
+      if (rough > 0 && prevSeat[i + MAXCYL] <= 0 && c.liftEx > 0) { const float own = f_min(1900.0f / f_max(omega * 9.5493f, 1), 1.0f); grain[c.line].next(1 + rough * (GR_A * grOut[i] + GR_B * (0.35f + 0.65f * own) * PV(cyclic) * rng.gauss()), rough * sr * 1e-3f * (GR_C * grLate[i] + GR_D * own * PV(cyclic) * rng.gauss())); }      // chance moves a bang by a degree or so, not by a fixed time: what limps at idle is clean at full cry
       if (rough > 0 && prevSeat[i] <= 0 && c.liftIn > 0) grain[2].next(1 + rough * (0.20f * PV(spread) * ODD[(i * 3 + 7) & 15] + 0.07f * PV(cyclic) * rng.gauss()), 0);
       if (prevSeat[i + MAXCYL] > 0 && c.liftEx <= 0) tick += (0.75f + 0.25f * noise()) * seat;
       prevSeat[i] = c.liftIn; prevSeat[i + MAXCYL] = c.liftEx;

@@ -74,7 +74,7 @@ struct eaes_engine {
   std::mutex guard;                                  // held only while an engine is swapped
   // starting sequence, loudness, resampling between the simulation and the output
   int pipeAt; float pipeWas[9];                      // the exhaust as it left the factory, while another one is on
-  int crank, dead; float level, peak, gain, volume, best, lp[5]; float hist[5][4]; int phase;
+  int crank, dead; float level, peak, bright, body, air, gain, volume, best, lp[5]; float hist[5][4]; int phase;
   float late[5][64], gains[64]; double gainSum; int lateAt;      // the output waits for 64 samples, so that the volume can go down before a peak and not on it
   // published for the game thread
   std::atomic<float> st[22]; std::atomic<int> si[3];
@@ -102,7 +102,7 @@ eaes_engine* eaes_create(float rate, int quality) {
   void* m = std::malloc(sizeof(eaes_engine) + 64); if (!m) return nullptr;
   char* a = (char*)(((size_t)m + 64) & ~(size_t)63); a[-1] = (char)(a - (char*)m);
   eaes_engine* s = new (a) eaes_engine(); s->e.rng.s = 2463534242u ^ (unsigned)(size_t)m;
-  s->rate = rate; s->wantQuality = quality; s->throttle = 0; s->rpm = 0; s->loadNm = 0; s->loadJ = 0; s->drive = 0; s->on = 0; s->crank = 0; s->dead = 0; s->level = s->peak = 1; for (int i = 0; i < 64; i++) { s->gains[i] = 0; for (int c = 0; c < 5; c++) s->late[c][i] = 0; } s->gainSum = 0; s->lateAt = 0;
+  s->rate = rate; s->wantQuality = quality; s->throttle = 0; s->rpm = 0; s->loadNm = 0; s->loadJ = 0; s->drive = 0; s->on = 0; s->crank = 0; s->dead = 0; s->level = s->peak = 1; s->bright = s->body = 0; s->air = 0.35f; for (int i = 0; i < 64; i++) { s->gains[i] = 0; for (int c = 0; c < 5; c++) s->late[c][i] = 0; } s->gainSum = 0; s->lateAt = 0;
   s->mix[0] = 1; s->mix[1] = 0.7f; s->mix[2] = 0.45f; s->mix[3] = 1; s->eff = 0.92f; s->ratio = 0; { eaes_input d; eaes_input_init(&d); eaes_update(s, &d); s->drive = 0; } s->e.init(); s_build(s, 0); s_publish(s); return s;
 }
 void eaes_destroy(eaes_engine* s) { if (!s) return; s->~eaes_engine(); char* a = (char*)s; std::free(a - (unsigned char)a[-1]); }
@@ -238,11 +238,12 @@ template <class F> static void s_process(eaes_engine* s, int frames, F put) {
   for (int at = 0; at < frames;) {
     int n = frames - at < 240 ? frames - at : 240; s_raw(s, ch, n);
     for (int i = 0; i < n; i++) {
-      float y[5]; for (int c = 0; c < 5; c++) { float v = b[c][i] * mx[c]; s->lp[c] += (v - s->lp[c]) * sk; y[c] = v + 0.35f * (v - s->lp[c]); }
+      float y[5], hi[5]; for (int c = 0; c < 5; c++) { float v = b[c][i] * mx[c]; s->lp[c] += (v - s->lp[c]) * sk; hi[c] = v - s->lp[c]; y[c] = v + s->air * hi[c]; }
+      s->bright += (f_abs(hi[0] + hi[2] + hi[3]) - s->bright) * dn * 3; s->body += (f_abs(y[0] + y[2] + y[3] - s->air * (hi[0] + hi[2] + hi[3])) - s->body) * dn * 3;      // an engine that is all highs already needs the opposite
       float x = f_max(f_abs(y[0] + y[2] + y[3] + y[4]), f_abs(y[1] + y[2] + y[3] + y[4])) + 0.02f; s->level += (x - s->level) * (x > s->level ? up : dn);
       // a single crack several times louder than the rest would push everything else down: round it off, as an ear or a microphone does
-      const float over = x / (s->level * 2.6f), q4 = over * over * over * over, round = q4 > 0.004f ? 1 / f_sqrt(f_sqrt(1 + q4)) : 1, xr = x * round; s->peak = xr > s->peak ? xr : s->peak * rel;
-      if (!(i & 15)) { s->best = f_max(s->best * (1 - 0.4f / s->rate), s->level); s->gain = 0.56f * s->e.P[P_loud] / f_sqrt(s->level * s->best); }
+      const float over = x / (s->level * 2.6f), o2 = over * over, o4 = o2 * o2, o8 = o4 * o4, round = o8 > 0.004f ? 1 / f_sqrt(f_sqrt(f_sqrt(1 + o8))) : 1, xr = x * round; s->peak = xr > s->peak ? xr : s->peak * rel;
+      if (!(i & 15)) { s->air = 0.35f * f_clamp((0.72f - s->bright / (s->body + 1e-3f)) * 5, -1, 1); s->best = f_max(s->best * (1 - 0.4f / s->rate), s->level); s->gain = 0.56f * s->e.P[P_loud] / f_sqrt(s->level * s->best); }
       const int z = s->lateAt, o = s->lateAt = (z + 1) & 63; const float want = f_min(s->gain, 0.86f / s->peak); s->gainSum += (double)want - s->gains[z]; s->gains[z] = want; for (int c = 0; c < 5; c++) s->late[c][z] = y[c] * round;
       const float g = (float)(s->gainSum * (1.0 / 64)) * s->volume; put(at + i, s->late[0][o] * g, s->late[1][o] * g, s->late[2][o] * g, s->late[3][o] * g, s->late[4][o] * g);
       s->volume += ((s->on || s->e.omega > 3 ? 1.0f : 0.0f) - s->volume) * 0.002f;
