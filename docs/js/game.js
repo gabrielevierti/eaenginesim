@@ -90,7 +90,7 @@ export class Engine {
   // ...or the engine turns by itself against a load (Nm at the crank, and the inertia it feels in kg m2)
   setLoad(nm, inertia = 0) { this.#drive = 0; this.#post({ t: 'set', v: { load: nm, loadJ: inertia } }); this.#mode(); }
 
-  // the exhaust: 'stock', 'shut', 'open' or 'straight' (no catalyst: louder, and it crackles). While it runs, too
+  // the exhaust: 'stock', 'open' or 'tuned'. While it runs, too
   exhaust(at) { const s = this.#spec, base = this.#made?.now === s ? this.#made.base : s, p = base.params; const now = { ...base, params: pipeWork(p, at, Math.PI / 4 * p.bore ** 2 * p.stroke * base.cyl.length / 1000) }; this.load(now); this.#made = { base, now }; }
   set(name, value) { this.#spec.params[name] = value; this.load(this.#spec); }
   mix({ exhaust = 1, intake = 0.7, mechanical = 0.45, boost = 1 } = {}) { this.#post({ t: 'mix', v: { ex: exhaust, in: intake, me: mechanical, bo: boost } }); }

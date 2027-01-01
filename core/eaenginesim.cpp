@@ -36,7 +36,7 @@ static const char* const P_NAMES[P_COUNT] = {
   EAES_PARAMS
 #undef X
 };
-static const float CLUNK = 2.1f, STARTER = 0.80f, PUMP = 0.018f;      // how loud against the loudest this engine can be
+static const float CLUNK = 2.1f, STARTER = 0.80f, CHICKA = 3.0f, PUMP = 0.018f;      // how loud against the loudest this engine can be
 static const float P_DEF[P_COUNT] = {
 #define X(n, d) (float)(d),
   EAES_PARAMS
@@ -220,7 +220,7 @@ float shiftT, syncT, slipT, blipT, blipW, blipRise, blipF; int blip, shiftCut;  
  int curGear, wantGear, syncTo;      // syncTo: after a change the engine must fall (+1) or rise (-1) to the new speed
 float outEx[2][MAXN], outIn[MAXN], outMe[MAXN], outBo[MAXN];
 float drvW, drvA, clutchCap, clutchT, clutchPhi, lockF, shake;     // gearbox side: speed, its rate of change, torque through the clutch, twist of its springs, how much it holds
-float clX[5], clY[5], clC[5], clS[5], clD[5], clT[3], clA[3], stW, stA, stLp, stHp, stN, stLoad, stP[4], stT, turned, need = 0, prT, prA, prP[2], prF, prC; int stOn, igOn, asleep; float stC, stK, stKT, stM, stJ, stG, stL; Svf stB[6], prB; float meP[2], meN; float shiftLen, dogT, dogA, dogX[4], dogY[4], dogC[4], dogS[4], dogD[4], dryN, dryE, kickT, kickL, qKick; Svf dryV[2]; float tcG, tcLim, tcAct, hcT, hcW, hcE, hcF, hcWas, hcLp; int hcN, hcGear; Svf hcV[3];
+float clX[5], clY[5], clC[5], clS[5], clD[5], clT[3], clA[3], stW, stA, stLp, stHp, stN, stLoad, stP[4], stT, turned, need = 0, prT, prA, prP[2], prF, prC; int stOn, igOn, asleep; float stC, stK, stKT, stM, stJ, stG, stL, stE[2], stF[2], stillT, stillG; Svf stB[6], stD[5], prB; float meP[2], meN; float shiftLen, dogT, dogA, dogX[4], dogY[4], dogC[4], dogS[4], dogD[4], dryN, dryE, kickT, kickL, qKick; Svf dryV[2]; float tcG, tcLim, tcAct, hcT, hcW, hcE, hcF, hcWas, hcLp; int hcN, hcGear; Svf hcV[3];
 // turbo and supercharger: phase, breath, tones, rush of air, surge
 float boSoft[2], boSk, boPh[2], boN[2][2], boG[2][6], boAir[2], boF[2], boSlow[2], boBase, boEven, boNow, boW0[2], boTop, boPush, lvSq, lvHold, boFlow, boK, boNk, bovN; Svf boW[2], boY[2], boZ[2], bovA, bovB, bovC, bovT; float boF1[2], boF2[2], boF3[2], bovHit, bovLp;
 float boTooth, boCr, boGulp, boHiss[2], boNg[2], boNf[2], boNk1, boLp[2], chE, chA, chT, chWait, chLp, boLift, boTired, boSr; int chN; Svf boV[2], chF[4];
@@ -550,7 +550,7 @@ void build1(float sampleRate, int keep) {
   for (int i = 0; i < 4; i++) chF[i] = Svf(); for (int k = 0; k < 2; k++) { boHiss[k] = boNg[k] = boNf[k] = boLp[k] = 0; boV[k] = Svf(); } exAt = farAt = 0; for (int i = 0; i < 128; i++) exFar[i] = 0; farN = (unsigned)f_clamp(PV(pipeGap) * 0.2f / 343 * sr + 0.5f, 0, 120); farG = 1 - 0.45f * f_clamp(PV(pipeGap) / 0.4f, 0, 1);
   for (int k = 0; k < 2; k++) { for (int i = 0; i < 64; i++) exLine[k][i] = 0; exQ[k] = exU[k] = 0; }
   {
-    float A = PI * 0.25f * PV(tailDia) * PV(tailDia) * 1e-6f; steepA = 1 / A; steepK = PV(edge) * 0.8e-6f * sr; steepD = 24 * sr / 48000;
+    float A = PI * 0.25f * PV(tailDia) * PV(tailDia) * 1e-6f; steepA = 1 / A; steepK = PV(edge) * 0.52e-6f * sr; steepD = 24 * sr / 48000;
     // How civil a diesel is. The old ones, with a pump and a lot of compression, and the big ones of the lorries are all clatter. A common rail feeds the fire in small doses and the
     // engine wears covers and foam: from outside one hears the deep note of the exhaust, and the metal is only a murmur on top of it
     tame = PV(fuel) > 1.5f && PV(fuel) < 2.5f ? f_clamp((18.6f - PV(cr)) / 2.2f, 0, 1) * f_clamp(1.6f - Vd * 1e3f * 0.8f, 0.25f, 1) : 0;
@@ -572,14 +572,14 @@ void build1(float sampleRate, int keep) {
     grMidK = rough * GR_M; grNz = 1 + rough * GR_N; for (int k = 0; k < 2; k++) { grMid[k].set(GR_H, 0.6f, sr); grMid[k].z1 = grMid[k].z2 = 0; }
     for (int k = 0; k < 3; k++) { grain[k] = Grain(); grain[k].g = grain[k].g0 = grain[k].g1 = 1; grain[k].t = 1; }
     const float e = f_min(PV(edge), 2.0f); const int dull = (PV(mufType) > 0.5f) + (PV(forced) > 0.5f && PV(forced) < 1.5f);      // chambers and turbines take the bite away
-    for (int k = 0; k < 2; k++) edge[k].set(dull ? 2300.0f : 4200.0f, (9.0f + 5 * dull) * e, sr); edge[2].set(3200, 8 * e, sr);
+    for (int k = 0; k < 2; k++) edge[k].set(dull ? 2300.0f : 4200.0f, (6.0f + 4 * dull) * e, sr); edge[2].set(3200, 6 * e, sr);
     coarse = PV(cellMm) > 40; if (coarse) { steepK *= 1.8f; const float c = PV(cellMm) > 78 ? 1.35f : 1; for (int k = 0; k < 2; k++) fill[k].set(1700 / c, 11 * c, sr); }      // longer cells swallow the high notes: give them back
   }
   omega = 0; theta = 0; idleInt = PV(fuel) > 1.5f && PV(fuel) < 2.5f ? 0.15f : 0; overrun = 0; rpmF = rpmA = rpmS = 0; popWin = 0; idleAir = 0; thrEff = thrTo = 0; knockRet = 0; cut = cutFuel = limOn = limBang = 0; limT = limRet = limSkip = limAcc = 0; limThr = 1; running = 0; bovOpen = 0;
   cycW = cycAng = cycAir = cycFuel = cycEgtE = cycEgtM = cycPk = cycFr = cycKnock = cycTime = cycMis = 0;
   if (keep) { omega = oldW; theta = oldTh; turboW[0] = oldT0; turboW[1] = oldT1; curGear = oldGear; wheelV = oldV; knockRet = oldRet; rpmF = rpmA = rpmS = oldW * 9.5493f; idleInt = oldIdle; running = oldRun; }
   for (int k = 0; k < 5; k++) { static const float f[5] = {88, 196, 455, 1130, 2450}, t[5] = {0.034f, 0.021f, 0.012f, 0.006f, 0.0028f}; const float w = TAU * f[k] * dt; clS[k] = f_sinq(wrap(w)); clC[k] = f_sinq(wrap(w + PI * 0.5f)); clD[k] = f_exp(-dt / t[k]); clX[k] = clY[k] = 0; }
-  for (int k = 0; k < 3; k++) clT[k] = clA[k] = 0; for (int k = 0; k < 4; k++) stP[k] = 0; prP[0] = prP[1] = 0; stLp = stHp = stN = stLoad = prA = 0; for (int k = 0; k < 6; k++) stB[k] = Svf(); prB = Svf(); prF = prC = stL = stC = stJ = 0; stG = 1; if (!keep) { stK = stKT = stM = stW = stA = stT = turned = prT = 0; stOn = igOn = asleep = 0; }
+  for (int k = 0; k < 3; k++) clT[k] = clA[k] = 0; for (int k = 0; k < 4; k++) stP[k] = 0; prP[0] = prP[1] = 0; stLp = stHp = stN = stLoad = prA = 0; for (int k = 0; k < 6; k++) stB[k] = Svf(); prB = Svf(); for (int k = 0; k < 5; k++) stD[k] = Svf(); stE[0] = stE[1] = stF[0] = stF[1] = 0; stillT = 0; if (!keep) stillG = 0; prF = prC = stL = stC = stJ = 0; stG = 1; if (!keep) { stK = stKT = stM = stW = stA = stT = turned = prT = 0; stOn = igOn = asleep = 0; }
   syncT = slipT = 0; syncTo = 0; shiftLen = PV(shiftMs) * 1e-3f; qKick = 1; dogT = dogA = kickT = kickL = dryN = dryE = 0; dryV[0] = dryV[1] = hcV[0] = hcV[1] = hcV[2] = Svf(); tcG = 1; tcLim = tcAct = 0; hcT = hcW = hcE = hcF = hcWas = hcLp = 0; hcN = hcGear = 0;
   // the gearbox case as a bell that is not much of a bell: what the dogs strike when they bite
   { static const float f[4] = {165, 590, 1240, 2350}, t[4] = {0.016f, 0.008f, 0.005f, 0.0028f}; for (int k = 0; k < 4; k++) { const float w = TAU * f[k] * dt; dogS[k] = f_sinq(wrap(w)); dogC[k] = f_sinq(wrap(w + PI * 0.5f)); dogD[k] = f_exp(-dt / t[k]); dogX[k] = dogY[k] = 0; } }
@@ -1034,7 +1034,7 @@ void control() {
   else {
     const float half = 0.5f / f_clamp(PV(limHz), 5, 40), band = 0.007f * red; const int held = (int)(PV(mode) + 0.5f) == 3; limSkip = 0; limT += cdt;      // held: the game decides the speed, only the beat is ours
     if (!limOn) { limRet = f_max(0, limRet - cdt * 60); if (rpm > red) { cut = limOn = 1; limT = 0; } }
-    else if (cut) { if (limT > half && (held || rpm < red + band * 0.6f)) { cut = 0; limT = 0; limBang = PV(limiter) > 1.5f || rng.uni() < 0.3f * PV(pops) ? 1 : 0; } }
+    else if (cut) { if (limT > half && (held || rpm < red + band * 0.6f)) { cut = 0; limT = 0; limBang = PV(limiter) > 1.5f || rng.uni() < 0.3f * f_max(PV(pops) - 0.3f, 0) ? 1 : 0; } }
     else if ((rpm > red + band && !held) || (limT > half && rpm > red - band * 1.3f)) { limRet = f_clamp(limRet + 9 * f_clamp((half - limT) / half, -1, 1), 0, 26); cut = 1; limT = 0; }
     else if (rpm < red - band * 5 || thrCmd < 0.1f) limOn = 0;
   }
@@ -1043,18 +1043,18 @@ void control() {
   // a plate that is almost shut chops the air into square bites. It sits at the bottom of a trumpet, though, and little of their edges gets out of it
   plateK = 1 - f_exp(-TAU * 1400 / (1.0001f - f_clamp(thrEff, 0, 1)) * dt);
   // traction control: the car asks for less torque right now, and the quickest way is to skip some of the explosions
-  if ((int)(PV(mode) + 0.5f) == 4 && PV(torqueCut) > limSkip) { limSkip = f_min(PV(torqueCut), 1); if (PV(pops) > 0.25f && rng.uni() < cdt * 9 * PV(pops)) limBang = 1; }
-  if (tcAct > limSkip && !cut) { limSkip = tcAct; if (PV(pops) > 0.25f && rng.uni() < cdt * 2.5f * PV(pops)) limBang = 1; }
+  if ((int)(PV(mode) + 0.5f) == 4 && PV(torqueCut) > limSkip) { limSkip = f_min(PV(torqueCut), 1); if (rng.uni() < cdt * 3 * f_max(PV(pops) - 0.6f, 0)) limBang = 1; }      // a factory engine hardly ever bangs when its sparks are skipped
+  if (tcAct > limSkip && !cut) { limSkip = tcAct; if (rng.uni() < cdt * 1.5f * f_max(PV(pops) - 0.6f, 0)) limBang = 1; }
   int cutNow = cut; if (box == 0 && meet > 0 && (two ? omega > drvW * 1.03f : omega > drvW * 0.985f || shiftT > whole * 0.8f)) cutNow = 1;
   // the fuel of the bangs that were skipped is waiting in the hot pipes: as the spark comes back it goes off, once. With a free exhaust that is the crack of a fast change
-  if (cutNow && box == 0 && meet > 0) shiftCut = 1; else if (shiftCut) { shiftCut = 0; if (!diesel && PV(pops) > 0.35f && thrCmd > 0.2f && rng.uni() < PV(pops) * (two ? 0.25f : 1.1f) + PV(kick)) limBang = 1; if (!diesel && PV(kick) > 0.3f && thrCmd > 0.35f) kickT = 0.05f; }
+  if (cutNow && box == 0 && meet > 0) shiftCut = 1; else if (shiftCut) { shiftCut = 0; if (!diesel && PV(pops) > 0.35f && thrCmd > 0.2f && rng.uni() < (PV(pops) - 0.35f) * (two ? 0.25f : 0.7f) + PV(kick)) limBang = 1; if (!diesel && PV(kick) > 0.3f && thrCmd > 0.35f) kickT = 0.05f; }
   if (blip == 2 && !diesel && (omega > drvW * 1.085f || rpm > PV(redline) * 1.005f)) cutNow = 1;       // a light engine would fly past: no more sparks
   if (box == 2 && meet > 0 && phase > 0.3f && rpm > PV(redline) * 0.9f) cutNow = 1;                 // the foot lifts a moment before the clutch goes down: no flare at the top
   // closed throttle at speed: the injectors stop, unless the owner likes pops
   if (thrCmd > 0.02f || rpm < PV(idle) * 1.6f + 250) overrun = 0;
   else if (rpm > PV(idle) * 2.0f + 500) overrun = 1;
   // a sporty map keeps some fuel and drops some sparks just after lifting off: that is what crackles
-  if (thrCmd > 0.35f && rpm > PV(idle) * 2) popWin = PV(pops) > 0.02f ? 0.3f + 1.3f * PV(pops) : 0; else if (thrCmd < 0.1f && popWin > 0) popWin -= cdt;
+  if (thrCmd > 0.35f && rpm > PV(idle) * 2) popWin = 0.9f * f_max(PV(pops) - 0.3f, 0); else if (thrCmd < 0.1f && popWin > 0) popWin -= cdt;
   int over = overrun && PV(fuelCut) > 0.5f && popWin <= 0;
   cutFuel = over;
   if (over) cutNow = 1;
@@ -1076,7 +1076,7 @@ void control() {
     need *= 1 + 0.022f * f_clamp(ov + 12, 0.0f, 80.0f);
     float off = (idl - rpmF) / idl;
     upT = running ? upT + cdt : 0;                // just started: quicker to find how much air this engine wants, or it would race for seconds
-    if ((int)(PV(mode) + 0.5f) == 2 || (int)(PV(mode) + 0.5f) == 3) idleInt *= 1 - cdt; else if (thrCmd < 0.03f && running && !overrun) idleInt = f_clamp(idleInt + f_clamp(off, -0.5f, 0.5f) * cdt * (off > 0 ? 1.6f : upT < 5 ? 1.6f : 0.5f), -0.78f, 2.0f);
+    if ((int)(PV(mode) + 0.5f) == 2 || (int)(PV(mode) + 0.5f) == 3) idleInt *= 1 - cdt; else if (thrCmd < 0.03f && running && !(overrun && PV(fuelCut) > 0.5f)) idleInt = f_clamp(idleInt + f_clamp(off, -0.5f, 0.5f) * cdt * (off > 0 || upT < 5 || rpmF > 1.5f * idl ? 1.6f : 0.5f), -0.78f, 2.0f);
     float e = running ? f_clamp((idl - rpmF) / idl, -0.4f, 0.5f) : 0.6f, x = rpmF / idl;
     float dash = 1 + 0.6f * f_clamp(x - 1, 0.0f, 2.0f) * f_step(1.7f, 2.8f, x);        // follows the speed down, like a dashpot
     idleAir = need * f_max(0.12f, 1 + idleInt + e * 1.5f - f_clamp((rpm - rpmF) / idl, -0.4f, 0.4f) + (e > 0.12f ? (e - 0.12f) * 2.5f : 0.0f)) * dash;
@@ -1102,9 +1102,9 @@ void control() {
 }
 
 float noise() { return rng.bi(); }
-// The starter, set against published recordings of a V8 van, a Renault, a VW Polo and a Yamaha. There is no note in it that anybody plays: every tooth of the pinion knocks on the ring gear, no two knocks alike
-// and none quite on time, and the block, the bell housing and the sump answer with their own tones. It is loud only while a piston is being squeezed, and then it slows down and sinks; between two compressions
-// little is left. Under it the whole engine rocks on its mounts at every compression, and the small motor growls at the speed of its armature, rough because the pinion never runs true.
+// The starter: chicka, chicka, chicka. In the recordings of a Renault, a VW Polo and a Yamaha nearly all the sound comes in short dry bursts, one pair for every piston that is squeezed, with ten or thirteen
+// decibels of nothing in between. Just before the top the whole load lands on the teeth of the pinion: "chi". Just after it the gas throws the crank forward, the teeth change side and strike again: "cka", lower and longer.
+// A burst is a rush of small knocks, tooth after tooth, not a note. Under it the engine rocks on its mounts and the small motor growls, rough because the pinion never runs true.
 // Before it the solenoid slams the pinion in, by far the loudest sound of all; when the key is let go the motor runs down by itself
 float starterVoice() {
   const int kd = (int)f_clamp(PV(stKind) + 0.5f, 0, 5), want = PV(starter) > 0.5f && PV(evKw) < 0.5f, ig = PV(ignition) > 0.5f; float y = 0;
@@ -1118,7 +1118,7 @@ float starterVoice() {
     const float to = !want ? 0 : stT < 0.035f ? free * 0.4f : omega > free ? free : omega; stW += (to - stW) * f_min(dt * (want ? (omega > free ? 9.0f : 90.0f) : 9.0f), 1.0f);
     stM += ((want ? 1.0f : 0) - stM) * f_min(dt * (want ? 30.0f : 5.0f), 1.0f);
     //                                ring teeth  rest  knocks  grinding  pinion teeth  turns of the motor for one of the pinion  its growl  brushes
-    static const float R[6][8] = {{1, 0, 0, 0, 1, 1, 0, 0}, {128, 0.10f, 1.0f, 1.0f, 10, 4.4f, 0.085f, 0.30f}, {142, 0.16f, 1.25f, 1.25f, 9, 1, 0.10f, 0.10f}, {112, 0.10f, 0.95f, 0.75f, 11, 3.2f, 0.11f, 0.20f}, {60, 0.3f, 0.06f, 0.16f, 14, 2, 0.20f, 0.05f}, {120, 0.25f, 0.9f, 1.1f, 9, 3.0f, 0.25f, 0.35f}};
+    static const float R[6][8] = {{1, 0, 0, 0, 1, 1, 0, 0}, {128, 0.10f, 1.0f, 1.0f, 10, 4.4f, 0.035f, 0.30f}, {142, 0.16f, 1.25f, 1.25f, 9, 1, 0.05f, 0.10f}, {112, 0.10f, 0.95f, 0.75f, 11, 3.2f, 0.045f, 0.20f}, {60, 0.3f, 0.06f, 0.16f, 14, 2, 0.20f, 0.05f}, {120, 0.25f, 0.9f, 1.1f, 9, 3.0f, 0.25f, 0.35f}};
     static const float F[6][5] = {{240, 400, 800, 1600, 3000}, {235, 410, 830, 1650, 3300}, {190, 375, 780, 1190, 2700}, {320, 620, 1010, 1900, 3200}, {200, 400, 700, 1300, 2400}, {260, 450, 900, 1900, 3600}};
     const float* r = R[kd]; const float* f = F[kd];
     // how hard the pistons push back right now
@@ -1131,8 +1131,12 @@ float starterVoice() {
     const float ex = (r[2] * (1.5f * stL * (1 + 1.1f * q) - 0.35f * (1 - ph)) * stG + r[3] * q * (0.30f + 0.55f * (1 - ph) * stG)) * true_ * stA;
     const float gr = f_sinq(stP[1]), growl = r[6] * stM * (gr + 0.8f * gr * gr * gr + 0.5f * f_abs(f_sinq(wrap(2 * stP[1] + 1))) - 0.3f) * true_ * (want ? 0.35f + 0.65f * f_min(stA * 1.5f, 1) : 0.45f);
     stK *= 1 - f_min(dt * 95, 1.0f); const float kn = q * stK * 9.0f; static const float G[5] = {0.70f, 1.0f, 1.05f, 1.15f, 0.85f}, D[5] = {0.55f, 0.34f, 0.36f, 0.45f, 0.70f};
-    for (int k = 0; k < 5; k++) y += G[k] * stB[k].bp(ex + kn + (k < 3 ? growl : 0), f_min(TAU * f[k] * dt, 0.9f), D[k]);
-    y += 0.16f * (ex + kn) + 0.25f * growl + r[7] * 0.10f * q * stM * (0.5f + 0.5f * gr) * (0.4f + stA);
+    // the two strikes of every compression
+    if (want && kd != 4) for (int i = 0; i < ncyl; i++) { float a = (float)theta - cyl[i].offs; while (a > 360) a -= 720; while (a <= -360) a += 720; const float d = omega * dt * 57.29578f, hard = 0.75f + 0.5f * rng.uni(); if (kd != 3 && a >= -26 && a - d < -26) stF[0] = hard; if (a >= (kd == 3 ? -6.0f : 9.0f) && a - d < (kd == 3 ? -6.0f : 9.0f)) stF[1] = hard; }
+    for (int k = 0; k < 2; k++) { stE[k] += (stF[k] - stE[k]) * f_min(dt * (stF[k] > stE[k] ? 420.0f : 260.0f), 1.0f); stF[k] *= 1 - f_min(dt * (k ? (kd == 3 ? 46.0f : 34.0f) : 62.0f), 1.0f); }
+    { static const float H[5] = {3400, 5200, 1050, 1850, 3000}, Q[5] = {0.8f, 0.9f, 0.55f, 0.7f, 0.9f}, L[5] = {1.5f, 0.9f, 2.2f, 1.9f, 1.1f}; const float deep = kd == 2 ? 0.80f : kd == 3 ? 1.12f : 1.0f, rat = q * (0.30f + 1.5f * stL * stG) * true_; for (int k = 0; k < 5; k++) y += CHICKA * L[k] * stD[k].bp(rat * stE[k > 1], f_min(TAU * H[k] * deep * dt, 0.9f), Q[k]); y += CHICKA * 0.25f * rat * stE[1]; }
+    for (int k = 0; k < 5; k++) y += G[k] * stB[k].bp(ex * 0.45f + kn + (k < 3 ? growl : 0), f_min(TAU * f[k] * dt, 0.9f), D[k]);
+    y += 0.16f * (0.4f * ex + kn) + 0.25f * growl + r[7] * 0.10f * q * stM * (0.5f + 0.5f * gr) * (0.4f + stA);
     y += 1.5f * stB[5].bp(stC * (want && kd != 4 ? 1.0f : 0.0f), f_min(TAU * 78 * dt, 0.9f), 0.5f);      // the engine rocks on its mounts
     y *= f_max(PV(stVol), 0) * STARTER * loudest;
   } else stA = 0;
@@ -1265,7 +1269,7 @@ int runElectric(int frames) {
     PV(evKw) = 0; PV(mode) = 3; PV(holdRpm) = on ? evRev : 0; PV(throttle) = !on ? 0 : evMute > 0 && evKick > 0 ? 0.0f : evMute > 0 && evKick < 0 ? 0.6f : f_max(keep[3], 0.02f); PV(redline) = PV(evRed); PV(idle) = 850; PV(torqueCut) = 0;
     run(frames); evIce = omega; evRun = running; omega = w; PV(evKw) = keep[0]; PV(mode) = keep[1]; PV(holdRpm) = keep[2]; PV(throttle) = keep[3]; PV(redline) = keep[4]; PV(idle) = keep[5]; PV(torqueCut) = keep[6]; PV(gear) = keep[7]; TV(cycles) = (float)turns;
     const float level = PV(evAmt); for (int f = 0; f < frames; f++) { evFade += (stays - evFade) * f_min(dt * 60, 1.0f); const float a = level * evFade; outEx[0][f] *= a; outEx[1][f] *= a; outMe[f] = outMe[f] * a + evBuf[f] * loudest; outIn[f] = outIn[f] * a + evRd[f] * loudest; outBo[f] *= a; } exA = TV(ampEx); inA = TV(ampIn); meA = TV(ampMe);
-  } else for (int f = 0; f < frames; f++) { outMe[f] = evBuf[f] * loudest; outIn[f] = evRd[f] * loudest; outEx[0][f] = outEx[1][f] = outBo[f] = 0; meA = f_max(meA, f_abs(evBuf[f])); }
+  } else for (int f = 0; f < frames; f++) { stillG += ((on || w > 2 ? 1.0f : 0.0f) - stillG) * f_min(dt * 8, 1.0f); if (stillG < 1e-4f) stillG = 0; outMe[f] = evBuf[f] * loudest * stillG; outIn[f] = evRd[f] * loudest * stillG; outEx[0][f] = outEx[1][f] = outBo[f] = 0; meA = f_max(meA, f_abs(evBuf[f])); }
   TV(ampEx) = exA; TV(ampIn) = inA; TV(ampMe) = meA;
   running = on; TV(torque) = evT; TV(power) = p * 1e-3f; TV(rpm) = omega * 9.5493f; TV(running) = (float)on; TV(lock) = mode == 4 && PV(gearNo) != 0 ? 1.0f : 0.0f; lockF = TV(lock); TV(clutchTq) = evT; TV(clutchMax) = 4 * most; TV(map) = PV(ambP); TV(egt) = PV(ambT); TV(lambda) = 1; TV(boost) = 0;
   TV(cut) = omega > top * 0.998f && PV(throttle) > 0.1f ? 1.0f : 0.0f; TV(gear) = PV(gearNo); TV(shake) = 0; TV(shifting) = 0; TV(pop) = 0; TV(fuelFlow) = TV(air) = 0; TV(bmep) = 0; TV(thr) = PV(throttle); TV(theta) = 0; TV(ve) = 0; TV(knock) = 0;
@@ -1400,7 +1404,7 @@ int run(int frames) {
       float burn = f_min(fuelPoolF[l], fuelPoolA[l] / fuelAFR);
       Res& r = res[rColl[l]]; float e = burn * fuelLHV / V;      // J per m3 waiting to burn
       if (popT[l] <= 0 && e > 7e3f && r.T > 620 && PV(pops) > 0.01f && ((thrCmd < 0.12f && rpm > PV(idle) * 1.6f + 500) || limBang)) {   // lifting off, or when the limiter gives the spark back
-        float rate = f_min((e - 9e3f) * 2.2e-4f, 26.0f) * f_step(640, 900, r.T) * (PV(pops) > 0.75f ? 1 + 1.2f * (PV(pops) - 0.75f) : 1.0f);
+        float rate = f_min((e - 9e3f) * 2.2e-4f, 26.0f) * f_step(640, 900, r.T) * f_min(0.9f * PV(pops) * PV(pops), 1.0f) * (PV(pops) > 0.75f ? 1 + 1.2f * (PV(pops) - 0.75f) : 1.0f);
         if (limBang || rng.uni() < rate * dt) { limBang = 0; popE[l] = burn * fuelLHV * (0.25f + 0.5f * rng.uni()) * f_min(0.35f + PV(pops), 1.2f); popT[l] = 0.0012f + 0.0016f * rng.uni(); popE[l] = f_min(popE[l], PV(pops) > 0.75f ? 420.0f + 500 * (PV(pops) - 0.75f) : 420.0f) / popT[l]; popPipe[l] = rng.uni() < 0.45f ? pipCol[l] : pipMid[l]; { int n = pipe[popPipe[l]].n; popCn[l] = 2 + (int)(n * 0.45f); popC0[l] = (int)(rng.uni() * (n - popCn[l])); } fuelPoolF[l] -= burn * 0.8f; fuelPoolA[l] -= burn * 0.8f * fuelAFR; popFlash = 1; }
       }
       if (popT[l] > 0) {                                // the burning pocket fills a stretch of pipe
@@ -1424,11 +1428,11 @@ int run(int frames) {
     float load = 0;
     // the starter: full pull when it is slow, none at the speed it turns by itself. Until the crank has gone round a few times nothing burns: the control unit first has to learn where the pistons are, an old carburettor has to wet its pipes
     { const int kd = (int)(PV(stKind) + 0.5f); const float top = kd == 2 ? 165.0f : kd == 3 ? 290.0f : kd == 5 ? 330.0f : kd == 4 ? 480.0f : 215.0f; stLoad = 0;
-      if (PV(starter) > 0.5f && stT > 0.035f) { stLoad = f_clamp((top - rpm) / (top * 0.42f), 0, 1); const float full = (kd == 3 && ncyl > 3 ? 0.5f : kd == 3 && ncyl > 2 ? 0.66f : kd == 3 && ncyl > 1 ? 0.7f : kd == 1 && !diesel ? 0.8f : 1.0f) * (6 + (diesel ? 520 : 330) * Vd * ncyl * 1e3f / f_sqrt((float)ncyl)); net += stLoad * full; const float pu = f_clamp(-(tg + lastTorque) / full * 1.5f - 0.12f, 0, 1.3f); if (!running && asleep) net -= 0.62f * f_max(tg + lastTorque, 0) + full * 0.9f * f_clamp(rpm / top - 0.72f, 0, 1.5f); stC += (pu - stC) * f_min(dt * (pu > stC ? 160.0f : 60.0f), 1.0f); }
+      if (PV(starter) > 0.5f && stT > 0.035f) { stLoad = f_clamp((top - rpm) / (top * 0.42f), 0, 1); const float full = (kd == 3 && ncyl > 3 ? 0.5f : kd == 3 && ncyl > 2 ? 0.85f : kd == 3 && ncyl > 1 ? 0.7f : kd == 1 && !diesel ? 0.8f : 1.0f) * (6 + (diesel ? 520 : 330) * Vd * ncyl * 1e3f / f_sqrt((float)ncyl)); net += stLoad * full; const float pu = f_clamp(-(tg + lastTorque) / full * 1.5f - 0.12f, 0, 1.3f); if (!running && asleep) net -= 0.62f * f_max(tg + lastTorque, 0) + full * 0.9f * f_clamp(rpm / top - 0.72f, 0, 1.5f); stC += (pu - stC) * f_min(dt * (pu > stC ? 160.0f : 60.0f), 1.0f); }
       if (running) { asleep = 0; turned = 0; need = 0; } else { if (need <= 0) need = PV(stTurns) * (0.8f + 0.5f * rng.uni()) * TAU; if (omega > 3) turned += omega * dt; else if (PV(starter) < 0.5f) turned = 0; asleep = turned < need; } }
     if (wantGear != curGear && shiftT <= 0) { curGear = wantGear; }
     int gsel = mode == 4 ? (int)(PV(gearNo) + (PV(gearNo) < 0 ? -0.5f : 0.5f)) : (int)(PV(gear) + 0.5f);
-    if (gsel != wantGear) { wantGear = gsel; shiftLen = f_clamp((PV(shiftDn) > 0 && gsel < curGear ? PV(shiftDn) : PV(shiftMs)) * 1e-3f, 0.03f, 1.5f); shiftT = mode != 4 ? 0.13f : PV(assist) > 0.5f && curGear && gsel ? shiftLen : 0; if (PV(dogs) > 0 && mode == 4 && !curGear && gsel) { const float A = PV(dogs) * (0.62f + 0.38f * f_min(rpm / 2500, 1)) * (running ? 1.0f : 0.45f); clT[0] = 0.022f; clA[0] = A; clT[1] = 0.060f; clA[1] = 0.30f * A; } if (PV(dogs) > 0 && mode == 4 && !gsel) { clT[2] = 0.012f; clA[2] = -0.35f * PV(dogs); } if (PV(dogs) > 0 && mode == 4 && gsel) { dogT = curGear ? f_max(shiftLen * 0.45f, 0.012f) : 0.01f; dogA = PV(dogs) * (curGear ? 0.55f + 0.25f * f_min(rpm / PV(redline), 1) : 1.0f); } if (mode == 4 && shiftT > 0) { syncTo = gsel > curGear ? 1 : -1; syncT = shiftT + 0.36f; blip = syncTo < 0 && running; blipT = blipRise = blipF = 0; blipW = omega; } }
+    if (gsel != wantGear) { wantGear = gsel; shiftLen = f_clamp((PV(shiftDn) > 0 && gsel < curGear ? PV(shiftDn) : PV(shiftMs)) * 1e-3f, 0.03f, 1.5f); shiftT = mode != 4 ? 0.13f : PV(assist) > 0.5f && curGear && gsel ? shiftLen : 0; if (PV(dogs) > 0 && mode == 4 && !curGear && gsel) { const float A = PV(dogs) * (0.62f + 0.38f * f_min(rpm / 2500, 1)) * (running ? 1.0f : 0.45f); clT[0] = 0.022f; clA[0] = A; clT[1] = 0.060f; clA[1] = 0.30f * A; } if (PV(dogs) > 0 && mode == 4 && !gsel) { clT[2] = 0.012f; clA[2] = -0.35f * PV(dogs); } if (PV(dogs) > 0 && mode == 4 && gsel) { dogT = curGear ? f_max(shiftLen * 0.45f, 0.012f) : 0.01f; dogA = PV(dogs) * (curGear ? 0.55f + 0.25f * f_min(rpm / PV(redline), 1) : 1.0f); if (curGear) { clT[0] = dogT + 0.004f; clA[0] = 0.16f * PV(dogs); clT[1] = dogT + 0.034f; clA[1] = -0.20f * PV(dogs); } } if (mode == 4 && shiftT > 0) { syncTo = gsel > curGear ? 1 : -1; syncT = shiftT + 0.36f; blip = syncTo < 0 && running; blipT = blipRise = blipF = 0; blipW = omega; } }
     if (running && !diesel && thrCmd < 0.03f && (mode < 2 || mode == 4) && PV(ignition) > 0.5f && PV(starter) < 0.5f) {
       // the quick part of idle control: spark reserve and alternator load push gently towards the target speed
       float e = f_clamp((PV(idle) - rpm) / PV(idle), -0.5f, 0.5f), way = 1 - f_step(0.35f, 0.5f, -e);
@@ -1592,8 +1596,11 @@ int run(int frames) {
       const float open = (mode == 4 && (curGear == 0 || clutchCap < 20) ? 1.0f : 0.0f) * f_step(600, 1000, rpm) * (1 - f_step(3500, 6500, rpm)), beat = f_sinq(wrap((float)th * 0.0349066f)) + 0.5f * f_sinq(wrap((float)th * 0.0523599f));
       dryN += (open - dryN) * f_min(dt * 12, 1.0f); if (dryN > 1e-3f) { const float e = f_max(beat - 0.55f, 0); dryE += (e - dryE) * f_min(dt * (e > dryE ? 2500.0f : 260.0f), 1.0f); const float q = noise() * nzS; me += (dryV[0].bp(q, TAU * 1650 * dt, 0.35f) + 0.7f * dryV[1].bp(q, f_min(TAU * 2700 * dt, 0.9f), 0.3f)) * dryE * dryN * PV(dryClutch) * loudest * 0.05f; }
     }
-    me = calm(3, me); outMe[f] = me; outBo[f] = 0;
-    if (forced) { const float x = outEx[clk >> 6 & 1][f] + 0.7f * outIn[f] + 0.45f * me; lvSq += (x * x - lvSq) * f_min(dt * 9, 1.0f); outBo[f] = boostVoice(forced); }
+    me = calm(3, me);
+    // a crank that stands still makes no sound: after the last echo in the pipes nothing is left, not even the hiss of numbers
+    if (omega > 1.5f) { stillT = 0; stillG += (1 - stillG) * f_min(dt * 900, 1.0f); } else if ((stillT += dt) > 0.35f) stillG *= 1 - f_min(dt * 9, 1.0f); if (stillG < 1e-4f) stillG = 0;
+    outEx[0][f] *= stillG; outEx[1][f] *= stillG; outIn[f] *= stillG; outMe[f] = me; outBo[f] = 0;
+    if (forced) { const float x = outEx[clk >> 6 & 1][f] + 0.7f * outIn[f] + 0.45f * me; lvSq += (x * x - lvSq) * f_min(dt * 9, 1.0f); outBo[f] = boostVoice(forced) * stillG; }
     TV(ampEx) += (f_abs(outEx[0][f]) - TV(ampEx)) * dt * 8; TV(ampIn) += (f_abs(outIn[f]) - TV(ampIn)) * dt * 8; TV(ampMe) += (f_abs(me) - TV(ampMe)) * dt * 8;
     if (broken(omega) || broken(cyl[0].p) || broken(raw[0]) || broken(me)) { bad = 1; break; }
   }

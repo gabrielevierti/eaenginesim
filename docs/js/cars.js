@@ -223,7 +223,7 @@ mercedes-amg-gt-r|Mercedes-AMG|GT R|2016|s|v8|83 92 10.5 7000|585@6250|700@2100-
 mercedes-amg-a-45-s|Mercedes-AMG|A 45 S|2019|p|i4|83 92 9 7200|421@6750|500@5000-5250|1550 270|drive=awd air=turbo boost=2|idle=800 gears=8
 mercedes-g-63|Mercedes-AMG|G 63|2018|p|v8|83 92 8.6 7000|585@6000|850@2500-3500|2485 220|drive=awd air=turbo boost=1.3|idle=650 gears=8 cda=1.2
 mercedes-c-63-s|Mercedes-AMG|C 63 S (W205)|2014|p|v8|83 92 10.5 7000|510@6000|700@1750-4500|1655 290|air=turbo boost=1.2 box=auto|idle=650 gears=7
-mercedes-amg-gt-black-series|Mercedes-AMG|GT Black Series|2020|s|v8f|83 92 8.6 7200|730@6800|800@2000-6000|1540 325|air=turbo boost=1.7 box=dct down=1.6|idle=850 gears=7
+mercedes-amg-gt-black-series|Mercedes-AMG|GT Black Series|2020|s|v8f|83 92 8.6 7200|730@6800|800@2000-6000|1540 325|air=turbo boost=1.7 box=dct down=1.6|idle=850 gears=7 cross=0 pipeGap=1.5
 mercedes-f1-w11|Mercedes-AMG|W11 (Formula 1, V6 only)|2020|r|v6-90|80 53 16 12500|850@11500|540@9500|746 330|place=mid air=turbo boost=2.8 exhaust=open down=6 box=seq|idle=3500 itb=1 cat=0 gears=8
 mercedes-amg-gt3|Mercedes-AMG|GT3|2016|r|v8|102.2 94.6 11.5 7600|550@7000|650@5250|1285 290|exhaust=open down=3 box=seq|idle=1100 cat=0
 mercedes-sls-amg|Mercedes-Benz|SLS AMG|2010|s|v8|102.2 94.6 11.3 7200|571@6800|650@4750|1620 317||idle=750 vvt=25 gears=7
@@ -755,9 +755,10 @@ export const CARS = TABLE.trim().split('\n').map(line => {
   const box = o.cvt ? 'cvt' : boxOf(id, o); simple.box = box;
   simple.fix = { bore, stroke, cr, redline, mass, cda, shiftKind: box === 'auto' ? 1 : box === 'manual' ? 2 : 0, shiftMs: shiftOf(box, id, cls, +year), ...lim, ron, ...words(par), ...(FIT[id] || {}) };
   if (o.bike && !o.cvt) {
-    const how = BIKE[id] || (+year >= 2013 ? 'seamless' : 'gp'), [up, dn, hand, dogs] = HANDS[how]; Object.assign(simple.fix, { shiftMs: up, shiftDn: dn, shiftKind: hand, dogs, tcBite: cls === 'm' ? 1 : hand || +year < 2009 ? 0.35 : 0.7, ...(how === 'seamless' ? { seamless: 1 } : {}), ...(cls === 'm' || id === 'ducati-916' ? { dryClutch: id.startsWith('ducati') ? 1 : 0.5 } : {}) });
+    const how = BIKE[id] || (+year >= 2013 ? 'seamless' : 'gp'), [up, dn, hand, dogs] = HANDS[how]; Object.assign(simple.fix, { ...(cls === 'm' ? { edge: 0.5, spread: 1.3, tailDia: 76, pops: 0.55 } : +year < 1990 ? {} : { pops: 0.4 }), shiftMs: up, shiftDn: dn, shiftKind: hand, dogs, tcBite: cls === 'm' ? 1 : hand || +year < 2009 ? 0.35 : 0.7, ...(how === 'seamless' ? { seamless: 1 } : {}), ...(cls === 'm' || id === 'ducati-916' ? { dryClutch: id.startsWith('ducati') ? 1 : 0.5 } : {}) });
     const st = STEPS[id] && STEPS[id].split(' ').map(Number); if (st) { const top6 = redline * Math.PI / 30 * 0.31 / (top / 3.6) / 1.02 / 4, last = st[st.length - 1]; simple.fix.finalG = 4; simple.fix.gears = st.length; st.forEach((k, i) => (simple.fix['g' + (i + 1)] = +(top6 * k / last).toFixed(3))); }
-  } else { const kick = kickOf(id, box, cls, diesel); if (kick) simple.fix.kick = kick; if (box === 'dct' && cls === 's') simple.fix.shiftMs = Math.round(150 - 60 * kick); if (kick && box === 'dct' && cls !== 's') simple.fix.shiftMs = Math.round(simple.fix.shiftMs * (1 - 0.3 * kick)); }
+  } else { const kick = kickOf(id, box, cls, diesel); simple.fix.dogs = { manual: cls === 'r' ? 0.6 : 0.4, amt: 0.5, seq: 0.7, dct: 0.2, auto: 0.14 }[box] ?? 0;      // the gear going in: a clack by hand, a knock in a racing box, a soft thud in an automatic
+    if (kick) simple.fix.kick = kick; if (box === 'dct' && cls === 's') simple.fix.shiftMs = Math.round(150 - 60 * kick); if (kick && box === 'dct' && cls !== 's') simple.fix.shiftMs = Math.round(simple.fix.shiftMs * (1 - 0.3 * kick)); }
   for (const [k, v] of Object.entries(starterOf(id, cls, +year, diesel, o.bike))) simple.fix[k] ??= v;
   if (simple.fix.boost) simple.boost = simple.fix.boost;
   if (simple.fix.vvt) simple.fix.vvtLo = Math.round(redline * 0.028) * 10;

@@ -7,7 +7,7 @@ import { Audio, wasmBytes, wav, zip } from './audio.js';
 import { Panel, accentOf } from './panel.js';
 import { Car, carFrom } from './car.js';
 import { Tyres } from './tyres.js';
-import { Lock, STOPS, drawKey } from './key.js';
+import { Lock, STOPS } from './key.js';
 import { toEngine, fromEngine } from './loop.js';
 import { lines, waveMap, ring, color, fit } from './plots.js';
 
@@ -39,7 +39,7 @@ const snap = () => JSON.stringify(state);
 let lastSnap = snap();
 
 function change(fn, { commit = true } = {}) {
-  fn(state); if (!state.car && state.pipe && state.pipe !== 'straight') delete state.pipe; const old = spec; spec = toSpec(state);
+  fn(state); if (!state.car && state.pipe && state.pipe !== 'tuned') delete state.pipe; const old = spec; spec = toSpec(state);
   if (commit) { const s = snap(); if (s !== lastSnap) { hist.push(lastSnap); if (hist.length > 80) hist.shift(); future = []; lastSnap = s; } }
   applied(old);
 }
@@ -88,7 +88,8 @@ function onAudio(m) {
   else if (m.t === 'rec') { deliver(`${slug()}.wav`, wav(m.chunks, m.sr), 'audio/wav'); }
 }
 // Two ways to start: a button (one tap, the electronics do the rest), or a key with its positions, Ignition, On and Start, the last one held. Cars and motorcycles have the same key
-const startKind = () => { const c = theCar(); return c ? startOf(c) : 'button'; }, turnsKey = () => /key|bike/.test(startKind()); let pressed = false, held = false, keyT = 0, acc = false, stay = false; const lock = new Lock($('key'), [...$('lock').querySelectorAll('button')]);
+const startKind = () => { const c = theCar(); return c ? startOf(c) : 'button'; }, turnsKey = () => /key|bike/.test(startKind()); let pressed = false, held = false, keyT = 0, acc = false;
+const lock = new Lock($('key'), [...$('lock').querySelectorAll('button')]);
 const wake = async () => { if (!audio.ctx) audio.post({ t: 'load', spec: specFor(), keep: false, live: controls() }); await audio.start(); audio.post({ t: 'mix', v: { ex: mix.ex, in: mix.in, me: mix.me, bo: mix.bo } }); audio.post({ t: 'quality', v: mix.q ?? -1 }); push(); }, rouse = () => wake().catch(e => console.error(e));
 // the small click of the lock at each position. It is the key, not the engine: this page only
 function detent(v = 1) { const c = audio.ctx; if (!c || c.state !== 'running') return; const n = c.sampleRate * 0.03 | 0, b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0), g = c.createGain(), q = c.createBufferSource(); for (let i = 0; i < n; i++) { const u = i / c.sampleRate; d[i] = (Math.random() * 2 - 1) * Math.exp(-u * 420) * 0.7 + Math.sin(u * 15700) * Math.exp(-u * 260) * 0.4; if (u > 0.011) d[i] += ((Math.random() * 2 - 1) * 0.5 + Math.sin(u * 7200) * 0.6) * Math.exp(-(u - 0.011) * 330); } g.gain.value = 0.16 * v * mix.vol; q.buffer = b; q.connect(g).connect(c.destination); q.start(); }
@@ -97,12 +98,12 @@ const keyAt = () => (wanted ? 2 : acc ? 1 : 0);
 function turnTo(k) { if (k === keyAt()) return; clearTimeout(timers.sleep); const was = wanted; acc = k > 0; wanted = k > 1; crankT = 0; if (was || wanted) { told = ''; push(); } detent(); say(['keyOff', 'keyAcc', 'keyOn'][k]); drawStart(); if (!wanted) sleepy(); }
 function keyDown(to) {
   if (pressed || performance.now() - lastTurn < 60) return; pressed = true; if (audio.ctx && audio.ctx.state !== 'running') rouse(); if (wanted && running && to === undefined) { startStop(); return; }
-  if (to === 3) { const on = wanted; turnTo(2); keyT = setTimeout(turn, on ? 0 : 120); return; }
+  if (to === 3) { if (running) return; const on = wanted; turnTo(2); keyT = setTimeout(turn, on ? 0 : 120); return; }
   const k = keyAt(); if (k < 2) { turnTo(k + 1); keyT = setTimeout(() => { if (!pressed) return; turnTo(2); keyT = setTimeout(turn, k ? 0 : 180); }, 260); } else turn();
 }
 // turned on to Start, for as long as the finger stays. The very first time the phone wants a tap before it lets a page make sound
 function turn() { if (!pressed || !wanted || held) return; if (audio.ctx?.state !== 'running' || !tele) { if (!audio.ctx) rouse(); keyT = setTimeout(turn, 30); return; } held = true; crankT = performance.now(); detent(0.7); say('cranking'); push(); drawStart(); }
-function letGo() { if (!held) return; held = false; crankT = 0; push(); detent(0.6); say(running ? (car && !car.neutral ? 'hintRoad' : 'hintGas') : 'keyShort'); drawStart(); if (running) { stay = true; drawStart(); later('stay', () => { stay = false; drawStart(); }, 450); } }
+function letGo() { if (!held) return; held = false; crankT = 0; push(); detent(0.6); say(running ? (car && !car.neutral ? 'hintRoad' : 'hintGas') : 'keyShort'); drawStart(); }
 function keyUp() { if (!pressed) return; pressed = false; clearTimeout(keyT); if (held) letGo(); else if (audio.ctx?.state !== 'running') rouse(); }
 // the finger on the key itself: to the right it turns towards Start, to the left back to Off. A finger that does not move turns it one position, and if it stays, all the way
 function grabKey(c) {
@@ -124,11 +125,11 @@ async function startStop() {
   try { await audio.start(); } catch (e) { console.error(e); say('noAudio'); wanted = false; crankT = 0; drawStart(); return; }
   audio.post({ t: 'mix', v: { ex: mix.ex, in: mix.in, me: mix.me, bo: mix.bo } }); audio.post({ t: 'quality', v: mix.q ?? -1 }); push();
 }
-const say = k => { message = k; $('msg').textContent = t(k); $('msg').classList.remove('fast'); };
+const say = k => { message = k; $('msg').textContent = t(k); };
 let was = '', lastTurn = 0;
-const drawStart = () => { const b = $('start'), k = turnsKey(), at = !k ? (wanted ? 'run' : 'off') : crankT ? 'crank' : wanted ? (running ? 'run' : 'on') : acc ? 'acc' : 'off', shut = k && (at !== 'run' || held || stay); if (!k) acc = false; b.classList.toggle('on', wanted); b.dataset.kind = k ? 'key' : 'button'; b.dataset.at = at; b.lastElementChild.textContent = t(!k ? (wanted ? 'stop' : 'start') : 'kOff'); if (was !== at) { was = at; lastTurn = performance.now(); } b.setAttribute('aria-label', t(wanted ? 'stop' : 'start'));
-  $('dash').classList.toggle('locked', shut); $('dash').classList.toggle('off', shut || !wanted); $('lock').hidden = !shut; const i = { off: 0, acc: 1, on: 2, run: 2, crank: 3 }[at]; [...$('lock').querySelectorAll('button')].forEach((q, j) => press(q, i === j));
-  if (k) { const c = theCar(), kind = startKind() === 'bike' ? 'bike' : c && c.year < 1994 ? 'old' : 'modern', g = $('tiny').getContext('2d'); lock.set(i, kind); g.clearRect(0, 0, 108, 96); drawKey(g, 54, 37, 1.06, STOPS[2], { kind, lit: true, small: true }); } };
+const drawStart = () => { const b = $('start'), k = turnsKey(), at = !k ? (wanted ? 'run' : 'off') : crankT ? 'crank' : wanted ? (running ? 'run' : 'on') : acc ? 'acc' : 'off'; if (!k) acc = false; b.classList.toggle('on', wanted); b.dataset.kind = k ? 'key' : 'button'; b.dataset.at = at; b.lastElementChild.textContent = t(wanted ? 'stop' : 'start'); if (was !== at) { was = at; lastTurn = performance.now(); } b.setAttribute('aria-label', t(wanted ? 'stop' : 'start'));
+  $('dash').classList.toggle('off', !wanted); $('lock').hidden = !k; const i = { off: 0, acc: 1, on: 2, run: 2, crank: 3 }[at]; [...$('lock').querySelectorAll('button')].forEach((q, j) => press(q, i === j));
+  if (k) { const c = theCar(); lock.set(i, startKind() === 'bike' ? 'bike' : c && c.year < 1994 ? 'old' : 'modern'); } };
 
 // ---------------------------------------------------------------- dyno, in workers
 const pool = [], CORES = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)); let job = 0, dyno = null, before = null, pinned = saved.pinned || null, busyDyno = false, wasmB = null;
@@ -171,7 +172,7 @@ function frame(now) {
   pad(); const g0 = gas, b0 = brake, ease = (v, to) => { v += (to - v) * Math.min(1, dt * (to > v ? 32 : 40)); return Math.abs(to - v) < 0.004 ? to : v; }; if (!auto) { gas = ease(gas, keyGas ? 1 : gasTo); brake = ease(brake, keyBrake ? 1 : brakeTo); }
   if (pull) { pull.t += dt; pull.rpm = Math.min(pull.from + (pull.to - pull.from) * Math.max(0, pull.t - 0.8) / pull.dur, pull.to); gas = 1; if (pull.rpm >= pull.to) { pull = null; gas = 0; say('hintGas'); } push(); }
   else if (!holdRpm) drive(dt * slow); else if (gas !== g0) push();
-  for (const [id, v, v0] of [['pedal', gas, g0], ['brake', brake, b0]]) if (v !== v0) { const f = $(id); f.firstElementChild.style.height = v * 100 + '%'; f.setAttribute('aria-valuenow', Math.round(v * 100)); }
+  for (const [id, v, v0] of [['pedal', gas, g0], ['brake', brake, b0]]) if (v !== v0) { const f = $(id); f.firstElementChild.style.height = v * 100 + '%'; f.style.setProperty('--v', v.toFixed(3)); f.setAttribute('aria-valuenow', Math.round(v * 100)); }
   if (held) { if (running && tele && tele.rpm > spec.params.idle * 0.75 && message !== 'keyGo') say('keyGo'); }
   else if (crankT) { const s = now - crankT; if ((tele && running && (tele.rpm > spec.params.idle * 0.75 || spec.params.evKw > 0) && s > 500) || s > 4500) { crankT = 0; push(); say(running ? (car && !car.neutral ? 'hintRoad' : 'hintGas') : 'stalled'); if (!running) wanted = false; drawStart(); } }
   const rpm = tele && audio.ctx ? tele.rpm : 0; needle += (rpm - needle) * Math.min(1, dt * 24);
@@ -181,7 +182,7 @@ function frame(now) {
   const still = !wanted && !running && !pull && !gas && !brake && needle < 1 && !(car && car.speed); still ? setTimeout(() => requestAnimationFrame(frame), 100) : requestAnimationFrame(frame);
 }
 // what the instruments show
-let shown = { t: 0, rows: [] }, kind = 'car', accent = '#ffc76b';
+let gearWas = 0, shown = { t: 0, rows: [] }, kind = 'car', accent = '#ffc76b';
 function panel(rpm) {
   const p = spec.params, T0 = tele || {}, on = running, live = car && !pull && !holdRpm, going = live && (!car.neutral || car.speed > 0.3), now = performance.now(), T1 = live && car.timer;
   if (now - shown.t > 110) {
@@ -195,9 +196,11 @@ function panel(rpm) {
 function readouts() {
   const L = $('launch'), k = auto === 2 || (car && car.start === 2) ? 2 : car && car.start === 1 ? 1 : 0, cvt = !!(car && car.cvt), g = car && !car.neutral ? car.gear : 0, B = $('box'), C = $('tc'), G = $('gear'), put = (e, v) => { if (e.textContent !== v) e.textContent = v; };
   L.dataset.s = k; put(L, k === 2 ? t(auto ? 'lcLift' : 'lcGone') : k === 1 ? t(auto ? 'lcGo' : 'lcBrake') : auto ? t('lcWait') : t('lcArm')); L.disabled = !road.lc || cvt || !!state.simple.ev; put(B, t(road.auto ? 'gbAuto' : 'gbMan')); press(B, !road.auto); B.disabled = cvt || !!state.simple.ev; put(C, t(road.tc ? 'tcBOn' : 'tcBOff')); press(C, !road.tc);
-  const next = !!(car && car.want && car.want !== g); put(G, next ? String(car.want) : g ? (cvt || state.simple.ev ? 'D' : String(g)) : 'N'); G.classList.toggle('next', next); G.setAttribute('aria-label', t('gearNow', { g: G.textContent }));
+  const next = !!(car && car.want && car.want !== g); put(G, next ? String(car.want) : g ? (cvt || state.simple.ev ? 'D' : String(g)) : 'N'); G.classList.toggle('next', next);
+  // the gear goes in: the number slides into its place, from below going up and from above going down
+  if (g !== gearWas) { const d = g > gearWas ? 1 : -1; gearWas = g; if (G.animate && !lock.calm.matches) G.animate([{ transform: `translateY(${d * 46}%) scale(.8)`, color: accent, opacity: 0.2 }, { transform: `translateY(${-d * 5}%) scale(1.08)`, color: accent, opacity: 1, offset: 0.6 }, { transform: 'none' }], { duration: 190, easing: 'ease-out' }); } G.setAttribute('aria-label', t('gearNow', { g: G.textContent }));
   if (view !== 'drive') { const M = $('mini'), p = spec.params, r = running ? needle : 0; M.firstElementChild.style.transform = `scaleX(${Math.min(1, r / p.redline)})`; M.classList.toggle('hot', r > p.redline * 0.965); put(M.children[1], `${nf(Math.round(r / 10) * 10)} ${t('rpm')}`); put(M.children[2], car && car.speed > 0.4 ? `${nf(car.speed * 3.6)} km/h` : ''); }
-  put($('msg'), car && car.speed > 0.4 && wanted ? `${nf(car.speed * 3.6)} km/h` : car && car.start === 1 ? t(car.box === 'manual' ? 'lcFoot' : car.box === 'auto' ? 'lcOil' : 'lcUnit', { n: nf(Math.round(car.at / 50) * 50) }) : t(message)); $('msg').classList.toggle('fast', !!(car && car.speed > 0.4 && wanted));
+  put($('msg'), car && car.start === 1 ? t(car.box === 'manual' ? 'lcFoot' : car.box === 'auto' ? 'lcOil' : 'lcUnit', { n: nf(Math.round(car.at / 50) * 50) }) : car && car.speed > 3 && /^(hint|key)/.test(message) ? '' : t(message));
   if (tab === 'road') roadLive();
   const r = $('reads'); if (!r.clientWidth) return; const T0 = tele || {}, on = running, rows = [[t('rMap'), on ? nf(T0.map, 2) + ' bar' : '–'], [t('rEgt'), on ? nf(T0.egt - 273) + ' °C' : '–'], [t('rAdv'), on ? nf(T0.adv) + '°' : '–'], [t('rLam'), on ? nf(T0.lambda, 2) : '–']];
   if (r.children.length !== rows.length) r.replaceChildren(...rows.map(() => el('div', {}, el('b'), el('span')))); rows.forEach(([a, b], i) => { put(r.children[i].firstChild, b); put(r.children[i].lastChild, a); });
@@ -208,6 +211,12 @@ function readouts() {
 function sweep() { if (!wanted || !running) { getGoing().then(() => setTimeout(() => running && sweep(), 3200)); return; } holdRpm = null; auto = 0; if (car) { car.to(0); car.speed = car.wheel = 0; } const red = spec.params.redline, from = Math.max(900, red * 0.16); pull = { t: 0, rpm: from, from, to: red, dur: 7 }; say('pulling'); push(); }
 // the lever. Touching it ends whatever the dyno was doing
 function lever(f) { if (pull || holdRpm) { pull = null; holdRpm = null; gas = 0; push(); if (tab === 'dyno') pane(); } if (!car) drive(0); auto = 0; const was = car.neutral; f(); if (was !== car.neutral && wanted && !crankT) say(car.neutral ? 'hintGas' : 'hintRoad'); readouts(); }
+// a paddle: it gives way and clicks. On a motorcycle the click is left out, there the gearbox itself is loud enough
+function pull2(d) {
+  const b = $(d > 0 ? 'gUp' : 'gDown'), k = 'hit' + (d > 0 ? 'Up' : 'Down'), G = $('gears'); b.classList.add('hit'); G.classList.add(k); later(k, () => { b.classList.remove('hit'); G.classList.remove(k); }, 110);
+  const c = audio.ctx; if (state.simple.bike || !c || c.state !== 'running') return; const sr = c.sampleRate, n = sr * 0.07 | 0, q = c.createBuffer(1, n, sr), x = q.getChannelData(0), s = c.createBufferSource(), g = c.createGain();
+  for (let i = 0; i < n; i++) { const u = i / sr, v = u - 0.042, w = Math.random() * 2 - 1; x[i] = (w * 0.5 + Math.sin(u * 6900) * 0.6 + Math.sin(u * 15100) * 0.35) * Math.exp(-u * 300) + (v > 0 ? (w * 0.3 + Math.sin(v * 5200) * 0.4) * Math.exp(-v * 380) * 0.5 : 0); } g.gain.value = 0.2 * mix.vol; s.buffer = q; s.connect(g).connect(c.destination); s.start();
+}
 const shift = d => lever(() => (d > 0 ? car.up() : car.down())), toGear = k => lever(() => car.to(k));
 const setBox = v => { road.auto = v; if (car) car.hand = 0; save(); if (tab === 'road') pane(); readouts(); };
 // Launch control with one finger: the first tap holds brake and gas, the second lets the brake go; touching a pedal gives them back to you.
@@ -218,20 +227,21 @@ function tap(b, f) { let last = -1e9; b.addEventListener('pointerdown', e => { i
 {
   // the two pedals are the same thing: the higher you press, the more you ask
   for (const [id, set] of [['pedal', v => (gasTo = v)], ['brake', v => (brakeTo = v)]]) {
-    const p = $(id), at = e => { const b = p.getBoundingClientRect(); set(Math.max(0.12, Math.min(1, 1.12 - (e.clientY - b.top) / b.height))); };
-    p.addEventListener('pointerdown', e => { p.setPointerCapture(e.pointerId); if (wanted && audio.ctx && audio.ctx.state !== 'running') audio.ctx.resume(); auto = 0; at(e); if (!wanted) say('hintStart'); e.preventDefault(); }); p.addEventListener('pointermove', e => { if (p.hasPointerCapture(e.pointerId)) at(e); });
+    // a pedal: the higher you press, the more you ask. A grip or a lever on a handlebar: take it and pull it down, as your wrist would
+    let y0 = 0; const p = $(id), at = e => { const b = p.getBoundingClientRect(); set(state.simple.bike ? Math.max(0.1, Math.min(1, 0.22 + (e.clientY - y0) / 84)) : Math.max(0.12, Math.min(1, 1.12 - (e.clientY - b.top) / b.height))); };
+    p.addEventListener('pointerdown', e => { p.setPointerCapture(e.pointerId); y0 = e.clientY; if (wanted && audio.ctx && audio.ctx.state !== 'running') audio.ctx.resume(); auto = 0; at(e); if (!wanted) say(turnsKey() ? 'keyOff' : 'hintStart'); e.preventDefault(); }); p.addEventListener('pointermove', e => { if (p.hasPointerCapture(e.pointerId)) at(e); });
     const up = () => set(0); for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) p.addEventListener(n, up); p.addEventListener('contextmenu', e => e.preventDefault());
   }
-  tap($('launch'), launch); tap($('gUp'), () => shift(1)); tap($('gDown'), () => shift(-1)); tap($('box'), () => setBox(!road.auto)); tap($('gear'), () => toGear(car && !car.neutral ? 0 : 1)); tap($('tc'), () => { road.tc = !road.tc; save(); say(road.tc ? 'tcOn' : 'tcOff'); if (tab === 'road') build(); });
+  tap($('launch'), launch); for (const [id, d] of [['gUp', 1], ['gDown', -1]]) tap($(id), () => { pull2(d); shift(d); }); tap($('box'), () => setBox(!road.auto)); tap($('gear'), () => toGear(car && !car.neutral ? 0 : 1)); tap($('tc'), () => { road.tc = !road.tc; save(); say(road.tc ? 'tcOn' : 'tcOff'); if (tab === 'road') build(); });
   for (const n of ['touchstart', 'touchmove']) $('dash').addEventListener(n, e => { if (e.cancelable && !e.target.closest('#start')) e.preventDefault(); }, { passive: false });      // no zoom and no scroll with two thumbs on the pedals
   for (const n of ['gesturestart', 'contextmenu', 'selectstart']) $('dash').addEventListener(n, e => e.preventDefault());
   { const b = $('start'), hold = (q, to) => { q.onpointerdown = e => { if (!turnsKey() || e.button) return; q.setPointerCapture(e.pointerId); keyDown(to); }; q.onpointerup = q.onpointercancel = keyUp; q.oncontextmenu = e => e.preventDefault(); }; b.onclick = e => { if (!turnsKey() || !e.detail) startStop(); }; hold(b); const [O, A, B, C] = $('lock').querySelectorAll('button'); hold(C, 3); grabKey($('key')); C.onclick = e => { if (!e.detail) getGoing(); };
-    tap(O, () => turnTo(0)); tap(A, () => { turnTo(1); rouse(); }); tap(B, () => { turnTo(2); rouse(); }); }
+    tap(O, () => (wanted ? startStop() : turnTo(0))); tap(A, () => { turnTo(1); rouse(); }); tap(B, () => { turnTo(2); rouse(); }); }
   // the engine is built and waits in silence from the first touch of the page, so that the key or the button answers at once
   const ready = () => { removeEventListener('pointerup', ready, true); if (!audio.ctx) { rouse(); sleepy(); } }; addEventListener('pointerup', ready, true);
   for (const k of ['pointerup', 'touchend']) addEventListener(k, () => { if ((acc || wanted) && audio.ctx && audio.ctx.state !== 'running') rouse(); }, true);      // phones let a page make sound only when a finger is lifted
   addEventListener('keyup', e => { if (e.key === ' ') keyUp(); }); addEventListener('blur', keyUp);
-  addEventListener('keydown', e => { const k = e.key.toLowerCase(); if (e.target.matches('input:not([type=range]),textarea,select') || (e.target.matches('input') && k.startsWith('arrow')) || $('dlg').open) return; if (k === 'arrowup' || k === 'w') { keyGas = true; auto = 0; e.preventDefault(); } else if (k === 'arrowdown' || k === 's' || k === 'b') { keyBrake = true; auto = 0; e.preventDefault(); } else if (e.repeat) return; else if (k === ' ' && !e.target.matches('button,summary')) { e.preventDefault(); if (turnsKey()) keyDown(); else startStop(); } else if (k === 'e') shift(1); else if (k === 'q') shift(-1); else if (k === 'n') toGear(0); else if (k >= '1' && k <= '8' && car && k <= car.ratios.length && !e.ctrlKey && !e.metaKey) toGear(+k); else if (k === 'l') launch(); else if (k === 'm') setBox(!road.auto); else if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); (e.shiftKey ? $('redo') : $('undo')).click(); } });
+  addEventListener('keydown', e => { const k = e.key.toLowerCase(); if (e.target.matches('input:not([type=range]),textarea,select') || (e.target.matches('input') && k.startsWith('arrow')) || $('dlg').open) return; if (k === 'arrowup' || k === 'w') { keyGas = true; auto = 0; e.preventDefault(); } else if (k === 'arrowdown' || k === 's' || k === 'b') { keyBrake = true; auto = 0; e.preventDefault(); } else if (e.repeat) return; else if (k === ' ' && !e.target.matches('button,summary')) { e.preventDefault(); if (turnsKey()) keyDown(); else startStop(); } else if (k === 'e') { pull2(1); shift(1); } else if (k === 'q') { pull2(-1); shift(-1); } else if (k === 'n') toGear(0); else if (k >= '1' && k <= '8' && car && k <= car.ratios.length && !e.ctrlKey && !e.metaKey) toGear(+k); else if (k === 'l') launch(); else if (k === 'm') setBox(!road.auto); else if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); (e.shiftKey ? $('redo') : $('undo')).click(); } });
   addEventListener('keyup', e => { const k = e.key.toLowerCase(); if (k === 'arrowup' || k === 'w') keyGas = false; if (k === 'arrowdown' || k === 's' || k === 'b') keyBrake = false; }); addEventListener('blur', () => { keyGas = keyBrake = false; gasTo = brakeTo = 0; }); document.addEventListener('visibilitychange', () => { if (document.hidden) { keyGas = keyBrake = false; gasTo = brakeTo = 0; } });
 }
 
@@ -260,8 +270,8 @@ function buildSimple() {
   function choiceNow(items, get, set, cls) { const b0 = binds.length, b = choice(items, get, set, cls), mine = binds.splice(b0); lays.sync = () => mine.forEach(f => f()); return b; }
   const boost = Q(null, null, val(t('qBoost'), () => nf(s().boost, 2) + ' bar'), slider({ min: 0.2, max: 2.5, step: 0.05, get: () => s().boost, set: (v, c) => setS('boost', +v.toFixed(2), c) })); binds.push(() => (boost.hidden = s().air === 'na'));
   const note = el('div', { className: 'bar' }, el('p', { className: 'note', style: 'margin:0' }), el('button', { className: 'btn', on: { click: () => change(q => (q.over = {})) } }, t('customReset'))); binds.push(() => { const n = Object.keys(state.over).length; note.hidden = !n; note.firstChild.textContent = t(n === 1 ? 'custom1' : 'custom', { n }); });
-  if (state.simple.ev) { box.replaceChildren(carBar(), humBar(), el('p', { className: 'note' }, t('evNote'))); return; }
-  box.replaceChildren(carBar(), pipeBar(),
+  if (state.simple.ev) { box.replaceChildren(carBar(), el('p', { className: 'note' }, t('evNote'))); return; }
+  box.replaceChildren(carBar(),
     Q(t('qLayout'), t('qLayoutS'), famBox, lays),
     Q(null, null, val(t('qCc'), () => (s().cc < 1000 ? nf(s().cc) + ' cm³' : nf(s().cc / 1000, s().cc % 100 ? 2 : 1) + ' L')), slider({ min: 50, max: 9000, log: true, get: () => s().cc, set: (v, c) => setS('cc', ccNice(v), c) })),
     Q(null, null, val(t('qStyle'), () => nf(spec.params.redline) + ' ' + t('rpm')), (() => { const p = el('p', { className: 'sub' }); binds.push(() => (p.textContent = t('styles')[Math.min(4, Math.floor(s().style * 4.99))])); return p; })(), slider({ min: 0, max: 1, step: 0.01, get: () => s().style, set: (v, c) => setS('style', v, c) }), el('div', { className: 'ends' }, el('span', {}, t('calm')), el('span', {}, t('wild')))),
@@ -287,14 +297,9 @@ let matched = null;
 const at = (rpm, k) => { const d = dyno; if (!d || !d.done) return null; const q = d.p.map((p, i) => [d.x[i], p && p[k]]).filter(([, v]) => v != null); for (let i = 1; i < q.length; i++) if (q[i][0] >= rpm) { const [x0, a] = q[i - 1], [x1, b] = q[i]; return a + (b - a) * (rpm - x0) / (x1 - x0); } return q.length ? q[q.length - 1][1] : null; };
 const plateau = c => (c.nmTo > c.nmAt ? c.nmAt * 0.4 + c.nmTo * 0.6 : c.nmAt), psOut = v => v * 0.98632;
 // the exhaust can be opened while the engine runs
-// One exhaust, one control. A real car goes from its own pipes to closed or open valves or a straight pipe; an engine built from nothing has no factory pipes, so it starts from quiet, sport or open.
-const setPipe = v => change(s => { const c = carById(s.car); if (c && s.simple.exhaust !== c.simple.exhaust) { release(s.simple, 'exhaust', c.simple.exhaust); s.simple.exhaust = c.simple.exhaust; } if (v === 'stock') delete s.pipe; else s.pipe = v; }), setMade = v => change(s => { const e = v === 'straight' ? 'open' : v; if (s.simple.exhaust !== e) { release(s.simple, 'exhaust', e); s.simple.exhaust = e; s.preset = null; } if (v === 'straight') s.pipe = v; else delete s.pipe; });
-function pipeBar() {
-  const real = choice(PIPES.map(p => [p, t('pipe_' + p)]), () => state.pipe || 'stock', setPipe), made = choice([['quiet', t('exQuiet')], ['sport', t('exSport')], ['open', t('exOpen')], ['straight', t('pipe_straight')]], () => (state.pipe === 'straight' ? 'straight' : state.simple.exhaust), setMade);
-  binds.push(() => { real.hidden = !theCar(); made.hidden = !!theCar(); }); return el('div', { className: 'q' }, el('h2', {}, t('qEx')), el('p', { className: 'sub' }, t('qPipeS')), real, made);
-}
+// One exhaust, one control. A real car has its own pipes, the same with open valves, and the modified exhaust; an engine built from nothing starts from quiet, sport or open.
+const setPipe = v => change(s => { const c = carById(s.car); if (c && s.simple.exhaust !== c.simple.exhaust) { release(s.simple, 'exhaust', c.simple.exhaust); s.simple.exhaust = c.simple.exhaust; } if (v === 'stock') delete s.pipe; else s.pipe = v; }), setMade = v => change(s => { const e = v === 'tuned' ? 'sport' : v; if (s.simple.exhaust !== e) { release(s.simple, 'exhaust', e); s.simple.exhaust = e; s.preset = null; } if (v === 'tuned') s.pipe = v; else delete s.pipe; });
 const setHum = v => change(s => { if (v === undefined) delete s.hum; else s.hum = v; });
-const humBar = () => el('div', { className: 'q' }, el('h2', {}, t('qHum')), el('p', { className: 'sub' }, t('qHumS')), choice([[undefined, t('humOwn')], ...HUMS.filter(k => k !== 4 || spec.params.evRed > 0).map(k => [k, t('hum' + k)])], () => state.hum, setHum));
 function carBar() {
   const box = el('div', { className: 'car' }); binds.push(() => {
     const c = theCar(); if (!c) { box.replaceChildren(el('button', { className: 'btn go', on: { click: showCars } }, t('pickCar')), el('p', { className: 'sub' }, t('carSub', { n: CARS.length }))); return; }
@@ -358,7 +363,7 @@ function buildExpert() {
   });
   const filter = () => { query = find.value.trim().toLowerCase(); secEls.forEach(d => { let n = 0; d.rows.forEach(r => { const ok = !query || r.find.includes(query); r.hidden = !ok; n += ok; }); d.hidden = !n; d.open = query ? n > 0 : openSec.has(d.id0); }); }; find.addEventListener('input', filter);
   const reset = el('button', { className: 'btn', on: { click: () => change(q => (q.over = {})) } }, t('customReset')); binds.push(() => (reset.hidden = !Object.keys(state.over).length));
-  if (state.simple.ev) { box.replaceChildren(carBar(), humBar(), el('p', { className: 'note' }, t('evNote'))); return; } secs.append(...secEls); box.replaceChildren(carBar(), pipeBar(), find, secs, el('div', { className: 'bar' }, reset)); if (query) filter();
+  if (state.simple.ev) { box.replaceChildren(carBar(), el('p', { className: 'note' }, t('evNote'))); return; } secs.append(...secEls); box.replaceChildren(carBar(), find, secs, el('div', { className: 'bar' }, reset)); if (query) filter();
 }
 function customLayout() {
   const box = el('div', { className: 'par' }); let d = null;
@@ -510,14 +515,13 @@ function refresh() { binds.forEach(f => f()); $('who').textContent = engineName(
 const WIDE = matchMedia('(min-width:980px)'); let view = 'drive';
 // one room at a time on a phone; on a large screen they are all in sight
 function show(v) { view = v; document.body.dataset.view = v; document.querySelectorAll('#views button').forEach(b => b.setAttribute('aria-selected', b.dataset.v === v)); if (v === 'lab' || WIDE.matches) { paneDyno(); paneLive(true); if (tab === 'bal') pane(); } lock.fit(); readouts(); }
-const setPlace = v => { mix.place = v; audio.setPlace(v); save(); binds.forEach(f => f()); if (tab === 'sound' || tab === 'road') pane(); };
+const setPlace = v => { mix.place = v; audio.setPlace(v); save(); if (tab === 'sound' || tab === 'road') pane(); };
 // the things one wants under the finger while the engine runs: how it breathes out (an electric car: its voice), where it is heard
 function quick() {
   const row = (lab, items, get, set) => el('div', { className: 'qk' }, el('span', {}, lab), el('div', { className: 'qs', role: 'group', 'aria-label': lab }, items.map(([v, name]) => { const b = el('button', { type: 'button' }, name); tap(b, () => set(v)); binds.push(() => press(b, get() === v)); return b; })));
-  const c = theCar(), q = k => t('pq_' + k); kind = state.simple.ev ? 'ev' : state.simple.bike || (c && c.cls === 'm') ? 'bike' : c && c.cls === 'r' && c.year > 1988 ? 'race' : 'car'; accent = accentOf(c && c.brand); document.documentElement.style.setProperty('--acc', accent); $('gasL').textContent = t(state.simple.bike ? 'throttle' : 'gas');
+  const c = theCar(), q = k => t('pq_' + k); kind = state.simple.ev ? 'ev' : 'car'; accent = accentOf(c && c.brand); document.body.classList.toggle('bike', !!state.simple.bike); document.documentElement.style.setProperty('--acc', accent); $('gasL').textContent = t(state.simple.bike ? 'throttle' : 'gas');
   if (state.simple.ev) { const s = el('select', { 'aria-label': t('qHum') }, el('option', { value: '' }, t('humOwn')), HUMS.filter(k => k !== 4 || spec.params.evRed > 0).map(k => el('option', { value: k }, t('hum' + k)))); s.addEventListener('change', () => setHum(s.value === '' ? undefined : +s.value)); binds.push(() => (s.value = state.hum ?? '')); $('qEx').replaceChildren(el('div', { className: 'qk' }, el('span', {}, t('qHum')), s)); }
-  else $('qEx').replaceChildren(c ? row(t('qEx'), PIPES.map(p => [p, q(p)]), () => state.pipe || 'stock', setPipe) : row(t('qEx'), ['quiet', 'sport', 'open', 'straight'].map(p => [p, q(p === 'open' ? 'open2' : p)]), () => (state.pipe === 'straight' ? 'straight' : state.simple.exhaust), setMade));
-  $('qPl').replaceChildren(row(t('sPlaceQ'), [['open', t('pOpen')], ['garage', t('pGarage')], ['tunnel', t('pTunnel')], ['dry', t('pDry')]], () => mix.place, setPlace));
+  else $('qEx').replaceChildren(c ? row(t('qEx'), PIPES.map(p => [p, q(p)]), () => state.pipe || 'stock', setPipe) : row(t('qEx'), ['quiet', 'sport', 'open', 'tuned'].map(p => [p, q(p)]), () => (state.pipe === 'tuned' ? 'tuned' : state.simple.exhaust), setMade));
 }
 function build() {
   binds.length = 0; document.querySelectorAll('[data-t]').forEach(e => (e.textContent = t(e.dataset.t))); document.querySelectorAll('[data-la]').forEach(e => e.setAttribute('aria-label', t(e.dataset.la)));

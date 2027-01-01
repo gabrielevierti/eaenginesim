@@ -101,14 +101,14 @@ export function release(simple, key, value) {
   (BOUND[key] || []).forEach(k => delete f[k]);
 }
 
-// The four positions of the exhaust: as the factory made it, valves shut, valves open, straight pipe without catalyst. The library has the same in eaes_set_exhaust()
-export const PIPES = ['stock', 'shut', 'open', 'straight'];
+// The three positions of the exhaust: as the factory made it, valves open, modified. The library has the same in eaes_set_exhaust()
+export const PIPES = ['stock', 'open', 'tuned'];
 export function pipeWork(p, at, cc) {
   if (p.evKw > 0) return p;                         // nothing comes out of an electric motor
   const oil = p.fuel === 2, up = p.mufType > 0.5 ? 1.7 : 1, can = 2 * Math.sqrt(cc / 2000), edge = p.edge ?? 1, q = { ...p, loud: 1 };
-  if (at === 'shut') Object.assign(q, { mufVol: r(Math.max(p.mufVol, can) * 1.5, 0.01), mufAbs: Math.min(0.75, p.mufAbs + 0.35), edge: r(edge * 0.8, 0.01), pops: r(p.pops * 0.2, 0.01), loud: 0.55 });
-  if (at === 'open') Object.assign(q, { mufVol: r(p.mufVol * 0.45, 0.01), mufAbs: r(p.mufAbs * 0.4, 0.01), mufType: 0, edge: r(edge * 0.9, 0.01), pops: oil ? 0 : Math.max(p.pops, 0.8), loud: r(1.12 * up, 0.01) });
-  if (at === 'straight') Object.assign(q, { mufVol: 0, mufAbs: 0, mufType: 0, cat: 0, edge: r(edge * 0.8, 0.01), pops: oil ? 0 : 1.9, fuelCut: oil ? p.fuelCut : 0, loud: r(1.6 * up, 0.01) });      // silencer gutted, no catalyst, petrol left on when the foot lifts: what one hears two streets away
+  if (at === 'open') Object.assign(q, { mufVol: r(p.mufVol * 0.45, 0.01), mufAbs: r(p.mufAbs * 0.4, 0.01), mufType: 0, edge: r(edge * 0.9, 0.01), pops: oil ? 0 : Math.max(p.pops, 0.55), loud: r(1.25 * up, 0.01) });
+  // what a good exhaust maker does: pipes of equal length, the two banks joined in an X, a wider pipe and a small silencer that takes away the noise and leaves the notes. Louder and fuller, not rougher
+  if (at === 'tuned') Object.assign(q, { mufVol: r(Math.max(can * 0.4, 1), 0.01), mufAbs: 0.3, mufType: 0, priUneven: r((p.priUneven ?? 0) * 0.25, 0.001), spread: r((p.spread ?? 1) * 0.55, 0.001), cross: p.exMode === 2 ? 2 : p.cross, tailDia: r(p.tailDia * 1.08, 0.1), edge: r(edge * 0.75, 0.01), pops: oil ? 0 : Math.max(Math.min(p.pops, 0.55), 0.45), loud: r(1.6 * up, 0.01) });
   return q;
 }
 

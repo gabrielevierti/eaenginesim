@@ -86,6 +86,12 @@ export class Car {
   // The standing start. Waiting: clutch open and engine held at that speed, by the control unit if the car has one (two clutches, robots), by the
   // driver's foot if it has a lever. Leaving: the clutch lets through what the road can take, until engine and wheels turn together.
   #launch(dt, out, throttle, brake) {
+    // No traction control, first gear, standing still, foot to the floor: nobody feeds the clutch in gently. The revs go up, then it is dropped, and the tyres decide
+    if (this.speed > 4 || throttle < 0.3) this.spent = false;
+    if (!this.traction && !this.start && !this.burn && !this.cvt && this.box !== 'auto' && this.box !== 'ev' && this.gear === 1 && out.running && brake < 0.1) {
+      if (!this.drop && !this.spent && throttle > 0.8 && this.speed < 1) this.drop = true;
+      if (this.drop) { if (out.rpm > this.redline * 0.62 || throttle < 0.5) { this.drop = false; this.spent = true; this.clutch = 0; } else this.clutch = 1; return true; }
+    } else this.drop = false;
     const hand = this.box === 'manual', at = this.start ? this.at : 0;
     if (!this.start) {
       if (this.burn || !this.launch || this.cvt || this.box === 'auto' || this.box === 'ev' || this.gear < 1 || !out.running || this.speed > 0.6 || brake < 0.5 || throttle < 0.75) return false;

@@ -2,7 +2,7 @@
 // where worklets are not allowed, by a script processor on the main thread.
 import { Sim } from './sim.js';
 
-const now = () => (globalThis.performance ? performance.now() : Date.now()), CELL = [32, 62, 95], SAVE = [1, 3, 6], LOUD = 0.56, AIR = 0.35, KNEE = 2.6, AHEAD = 64;
+const now = () => (globalThis.performance ? performance.now() : Date.now()), CELL = [32, 62, 95], SAVE = [1, 3, 6], LOUD = 0.56, BODY = 1.25, KNEE = 2.6, AHEAD = 64;
 const clip = x => Math.max(-1, Math.min(1, x));
 
 export class EngineHost {
@@ -13,7 +13,7 @@ export class EngineHost {
     this.buf = [0, 1, 2, 3, 4].map(() => new Float32Array(4096)); this.w = 0; this.rd = 0;     // ring of simulated samples
     this.tTele = 0; this.tWave = 0; this.busy = 0; this.rec = null; this.quality = 0; this.div = 1; this.wantQ = -1; this.load = 0; this.cost = 0;
     this.late = [0, 1, 2, 3, 4].map(() => new Float32Array(AHEAD)); this.gains = new Float64Array(AHEAD); this.gSum = 0; this.at = 0;
-    this.lp = [0, 0, 0, 0, 0]; this.shelf = 1 - Math.exp(-2 * Math.PI * 900 / sampleRate); this.up = 43 / sampleRate; this.dn = 1.3 / sampleRate; this.peak = 1; this.best = 1; this.top = 0.64; this.forget = Math.exp(-0.4 / sampleRate); this.rel = Math.exp(-5 / sampleRate); this.auto = 0; this.bright = this.body = 0; this.air = AIR;
+    this.lp = [0, 0, 0, 0, 0]; this.bs = [0, 0, 0, 0, 0]; this.hs = [0, 0, 0, 0, 0]; this.soft = 1 - Math.exp(-2 * Math.PI * 6500 / sampleRate); this.low = 1 - Math.exp(-2 * Math.PI * 240 / sampleRate); this.shelf = 1 - Math.exp(-2 * Math.PI * 900 / sampleRate); this.up = 43 / sampleRate; this.dn = 1.3 / sampleRate; this.peak = 1; this.best = 1; this.top = 0.64; this.forget = Math.exp(-0.4 / sampleRate); this.rel = Math.exp(-5 / sampleRate); this.auto = 0; this.bright = this.body = 0; this.air = -0.2;
   }
   message(m) {
     if (m.t === 'load') { this.pending = m; if (!this.ready) this.apply(); }
@@ -62,20 +62,23 @@ export class EngineHost {
       let l = (b0[a] * w0 + b0[c] * w1 + b0[d] * w2 + b0[e] * w3) * mx.ex, r = (b1[a] * w0 + b1[c] * w1 + b1[d] * w2 + b1[e] * w3) * mx.ex;
       let q = (b2[a] * w0 + b2[c] * w1 + b2[d] * w2 + b2[e] * w3) * mx.in, m = (b3[a] * w0 + b3[c] * w1 + b3[d] * w2 + b3[e] * w3) * mx.me, u = (b4[a] * w0 + b4[c] * w1 + b4[d] * w2 + b4[e] * w3) * mx.bo;
       this.rd += sp;
-      lp[0] += (l - lp[0]) * sk; lp[1] += (r - lp[1]) * sk; lp[2] += (q - lp[2]) * sk; lp[3] += (m - lp[3]) * sk; lp[4] += (u - lp[4]) * sk;                                      // small speakers need help above 900 Hz
-      const air = this.air; this.bright += (Math.abs(l - lp[0] + q - lp[2] + m - lp[3]) - this.bright) * this.dn * 3; this.body += (Math.abs(l + q + m) - this.body) * this.dn * 3;      // ...but an engine that is all highs already, as in Formula 1, needs the opposite
-      l += (l - lp[0]) * air; r += (r - lp[1]) * air; q += (q - lp[2]) * air; m += (m - lp[3]) * air; u += (u - lp[4]) * air;
+      lp[0] += (l - lp[0]) * sk; lp[1] += (r - lp[1]) * sk; lp[2] += (q - lp[2]) * sk; lp[3] += (m - lp[3]) * sk; lp[4] += (u - lp[4]) * sk;                                      // how much there is above 900 Hz
+      const air = this.air, bs = this.bs, bk = this.low; this.bright += (Math.abs(l - lp[0] + q - lp[2] + m - lp[3]) - this.bright) * this.dn * 3; this.body += (Math.abs(l + q + m) - this.body) * this.dn * 3;
+      // more body below 240 Hz, and a little less edge above 900, the more so the brighter the engine already is
+      bs[0] += (l - bs[0]) * bk; bs[1] += (r - bs[1]) * bk; bs[2] += (q - bs[2]) * bk; bs[3] += (m - bs[3]) * bk; bs[4] += (u - bs[4]) * bk;
+      l += BODY * bs[0] + (l - lp[0]) * air; r += BODY * bs[1] + (r - lp[1]) * air; q += BODY * bs[2] + (q - lp[2]) * air; m += BODY * bs[3] + (m - lp[3]) * air; u += BODY * bs[4] + (u - lp[4]) * air;
+      const hs = this.hs, hk = this.soft; l = hs[0] += (l - hs[0]) * hk; r = hs[1] += (r - hs[1]) * hk; q = hs[2] += (q - hs[2]) * hk; m = hs[3] += (m - hs[3]) * hk; u = hs[4] += (u - hs[4]) * hk;      // the last hiss above 6 kHz goes
       // slow automatic gain: a race engine is a hundred times louder than one at idle, headphones are not. It knows how loud this
       // engine can get, and keeps half of the real difference between idle, lifting off and full throttle.
       // The peak follower keeps the loudest moments just below full scale, so nothing gets clipped at high revs. It sees every peak a
       // millisecond before it goes out and slides down to it: a gain that falls in a single sample cuts the top off the wave, and that is a tick.
       const x = Math.max(Math.abs(l + q + m + u), Math.abs(r + q + m + u)) + 0.02;
-      if (!(x < 1e7)) { lp.fill(0); this.level = this.peak = 1; ex[0][i] = ex[1][i] = inn[i] = me[i] = bo[i] = 0; continue; }
+      if (!(x < 1e7)) { lp.fill(0); bs.fill(0); hs.fill(0); this.level = this.peak = 1; ex[0][i] = ex[1][i] = inn[i] = me[i] = bo[i] = 0; continue; }
       this.level += (x - this.level) * (x > this.level ? this.up : this.dn);
       // a single crack several times louder than the rest would push everything else down: round it off, as an ear or a microphone does
       const over = x / (this.level * KNEE), o2 = over * over, o4 = o2 * o2, o8 = o4 * o4, round = o8 > 0.004 ? 1 / Math.sqrt(Math.sqrt(Math.sqrt(1 + o8))) : 1, xr = x * round;
       this.peak = xr > this.peak ? xr : this.peak * this.rel;
-      if (!(i & 15)) { this.air = AIR * Math.max(-1, Math.min(1, (0.72 - this.bright / (this.body + 1e-3)) * 5)); if (!(this.air < 1)) this.air = this.bright = this.body = 0; this.best = Math.max(this.best * this.forget, this.level); this.auto = LOUD * this.loud / Math.sqrt(this.level * this.best); }
+      if (!(i & 15)) { this.air = -0.2 - 0.45 * Math.max(0, Math.min(1, (this.bright / (this.body + 1e-3) - 0.4) * 2.8)); if (!(this.air > -1)) { this.air = -0.2; this.bright = this.body = 0; } this.best = Math.max(this.best * this.forget, this.level); this.auto = LOUD * this.loud / Math.sqrt(this.level * this.best); }
       this.fade += (fadeTo - this.fade) * fk;
       const want = Math.min(this.auto, this.top / this.peak), z = this.at, [d0, d1, d2, d3, d4] = this.late; this.gSum += want - this.gains[z]; this.gains[z] = want;
       d0[z] = l * round; d1[z] = r * round; d2[z] = q * round; d3[z] = m * round; d4[z] = u * round; const o = this.at = (z + 1) % AHEAD, g = this.gSum / AHEAD * this.fade;

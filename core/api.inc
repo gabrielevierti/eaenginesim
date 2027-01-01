@@ -73,8 +73,8 @@ struct eaes_engine {
   std::atomic<float> in[13]; float eff, ratio;
   std::mutex guard;                                  // held only while an engine is swapped
   // starting sequence, loudness, resampling between the simulation and the output
-  int pipeAt; float pipeWas[9];                      // the exhaust as it left the factory, while another one is on
-  int held = 0; int crank, dead; float level, peak, bright, body, air, gain, volume, best, lp[5]; float hist[5][4]; int phase;
+  int pipeAt; float pipeWas[13];                      // the exhaust as it left the factory, while another one is on
+  int held = 0; int crank, dead; float level, peak, bright, body, air, gain, volume, best, lp[5], bs[5], hs[5]; float hist[5][4]; int phase;
   float late[5][64], gains[64]; double gainSum; int lateAt;      // the output waits for 64 samples, so that the volume can go down before a peak and not on it
   // published for the game thread
   std::atomic<float> st[22]; std::atomic<int> si[3];
@@ -236,18 +236,18 @@ template <class F> static void s_process(eaes_engine* s, int frames, F put) {
   float b[5][256]; float* const ch[5] = {b[0], b[1], b[2], b[3], b[4]};
   if (!s->guard.try_lock()) { for (int i = 0; i < frames; i++) put(i, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f); return; }      // an engine is being swapped
   if (s->wantQuality != s->quality) s_build(s, 1);
-  // a little brighter above 900 Hz for small speakers, a slow gain that knows how loud this engine can get (half of the real difference between idle and full throttle stays), and a peak follower
-  const float mx[5] = {s->mix[0], s->mix[0], s->mix[1], s->mix[2], s->mix[3]}, up = 43.0f / s->rate, dn = 1.3f / s->rate, sk = f_min(5650.0f / s->rate, 1.0f), rel = 1 - 5.0f / s->rate;
+  // more body below 240 Hz and a little less edge above 900, the more so the brighter the engine already is, a slow gain that knows how loud this engine can get (half of the real difference between idle and full throttle stays), and a peak follower
+  const float mx[5] = {s->mix[0], s->mix[0], s->mix[1], s->mix[2], s->mix[3]}, up = 43.0f / s->rate, dn = 1.3f / s->rate, sk = f_min(5650.0f / s->rate, 1.0f), bk = f_min(1500.0f / s->rate, 1.0f), BODY = 1.25f, hk = 1 - f_exp(-TAU * 6500 / s->rate), rel = 1 - 5.0f / s->rate;
   const float top = f_min(0.94f, 0.64f * f_pow(f_max(s->e.P[P_loud], 0.1f), 0.6f));      // a louder exhaust needs room above the others
   for (int at = 0; at < frames;) {
     int n = frames - at < 240 ? frames - at : 240; s_raw(s, ch, n);
     for (int i = 0; i < n; i++) {
-      float y[5], hi[5]; for (int c = 0; c < 5; c++) { float v = b[c][i] * mx[c]; s->lp[c] += (v - s->lp[c]) * sk; hi[c] = v - s->lp[c]; y[c] = v + s->air * hi[c]; }
+      float y[5], hi[5]; for (int c = 0; c < 5; c++) { float v = b[c][i] * mx[c]; s->lp[c] += (v - s->lp[c]) * sk; s->bs[c] += (v - s->bs[c]) * bk; hi[c] = v - s->lp[c]; s->hs[c] += (v + BODY * s->bs[c] + s->air * hi[c] - s->hs[c]) * hk; y[c] = s->hs[c]; }
       s->bright += (f_abs(hi[0] + hi[2] + hi[3]) - s->bright) * dn * 3; s->body += (f_abs(y[0] + y[2] + y[3] - s->air * (hi[0] + hi[2] + hi[3])) - s->body) * dn * 3;      // an engine that is all highs already needs the opposite
       float x = f_max(f_abs(y[0] + y[2] + y[3] + y[4]), f_abs(y[1] + y[2] + y[3] + y[4])) + 0.02f; s->level += (x - s->level) * (x > s->level ? up : dn);
       // a single crack several times louder than the rest would push everything else down: round it off, as an ear or a microphone does
       const float over = x / (s->level * 2.6f), o2 = over * over, o4 = o2 * o2, o8 = o4 * o4, round = o8 > 0.004f ? 1 / f_sqrt(f_sqrt(f_sqrt(1 + o8))) : 1, xr = x * round; s->peak = xr > s->peak ? xr : s->peak * rel;
-      if (!(i & 15)) { s->air = 0.35f * f_clamp((0.72f - s->bright / (s->body + 1e-3f)) * 5, -1, 1); s->best = f_max(s->best * (1 - 0.4f / s->rate), s->level); s->gain = 0.56f * s->e.P[P_loud] / f_sqrt(s->level * s->best); }
+      if (!(i & 15)) { s->air = -0.20f - 0.45f * f_clamp((s->bright / (s->body + 1e-3f) - 0.4f) * 2.8f, 0, 1); s->best = f_max(s->best * (1 - 0.4f / s->rate), s->level); s->gain = 0.56f * s->e.P[P_loud] / f_sqrt(s->level * s->best); }
       const int z = s->lateAt, o = s->lateAt = (z + 1) & 63; const float want = f_min(s->gain, top / s->peak); s->gainSum += (double)want - s->gains[z]; s->gains[z] = want; for (int c = 0; c < 5; c++) s->late[c][z] = y[c] * round;
       const float g = (float)(s->gainSum * (1.0 / 64)) * s->volume; put(at + i, s->late[0][o] * g, s->late[1][o] * g, s->late[2][o] * g, s->late[3][o] * g, s->late[4][o] * g);
       s->volume += ((s->on || s->held || s->e.omega > 3 ? 1.0f : 0.0f) - s->volume) * 0.002f;
@@ -271,14 +271,14 @@ void eaes_get_state(const eaes_engine* s, eaes_state* o) {
   o->rpm = s->st[0]; o->torque_nm = s->st[1]; o->power_kw = s->st[2]; o->boost_bar = s->st[3]; o->manifold_bar = s->st[4]; o->exhaust_temp_c = s->st[5]; o->flame = s->st[6]; o->redline = s->st[7]; o->idle = s->st[8]; o->running = s->si[0]; o->limiter = s->si[1];
 }
 int eaes_set_param(eaes_engine* s, const char* n, float v) { int i = paramIndex(n); if (i < 0) return 0; std::lock_guard<std::mutex> l(s->guard); s->e.P[i] = v; s_build(s, 1); return 1; }
-// 0 as the factory made it, 1 valves shut, 2 valves open, 3 straight pipe without catalyst. The same as pipeWork() in docs/js/designer.js
+// 0 as the factory made it, 1 valves open, 2 modified. The same as pipeWork() in docs/js/designer.js
 int eaes_set_exhaust(eaes_engine* s, int at) {
-  if (at < 0 || at > 3) return 0; std::lock_guard<std::mutex> l(s->guard); float* P = s->e.P; static const int K[9] = {P_mufVol, P_mufAbs, P_mufType, P_cat, P_edge, P_pops, P_loud, P_fuelCut, P_tailDia};
-  for (int i = 0; i < 9; i++) if (s->pipeAt) P[K[i]] = s->pipeWas[i]; else s->pipeWas[i] = P[K[i]];
+  if (at < 0 || at > 2) return 0; std::lock_guard<std::mutex> l(s->guard); float* P = s->e.P; static const int K[13] = {P_mufVol, P_mufAbs, P_mufType, P_cat, P_edge, P_pops, P_loud, P_fuelCut, P_tailDia, P_cross, P_priUneven, P_spread, P_exMode};
+  for (int i = 0; i < 13; i++) if (s->pipeAt) P[K[i]] = s->pipeWas[i]; else s->pipeWas[i] = P[K[i]];
   const float can = 2 * f_sqrt(PI / 4 * P[P_bore] * P[P_bore] * P[P_stroke] * P[P_ncyl] / 1000 / 2000); const int oil = P[P_fuel] > 1.5f && P[P_fuel] < 2.5f; const float up = P[P_mufType] > 0.5f ? 1.7f : 1;
-  if (at == 1) { P[P_mufVol] = f_max(P[P_mufVol], can) * 1.5f; P[P_mufAbs] = f_min(0.75f, P[P_mufAbs] + 0.35f); P[P_edge] *= 0.8f; P[P_pops] *= 0.2f; P[P_loud] = 0.55f; }
-  if (at == 2) { P[P_mufVol] *= 0.45f; P[P_mufAbs] *= 0.4f; P[P_mufType] = 0; P[P_edge] *= 0.9f; P[P_pops] = oil ? 0 : f_max(P[P_pops], 0.8f); P[P_loud] = 1.12f * up; }
-  if (at == 3) { P[P_mufVol] = 0; P[P_mufAbs] = 0; P[P_mufType] = 0; P[P_cat] = 0; P[P_edge] *= 0.8f; P[P_pops] = oil ? 0 : 1.9f; if (!oil) P[P_fuelCut] = 0; P[P_loud] = 1.6f * up; }
+  if (at == 1) { P[P_mufVol] *= 0.45f; P[P_mufAbs] *= 0.4f; P[P_mufType] = 0; P[P_edge] *= 0.9f; P[P_pops] = oil ? 0 : f_max(P[P_pops], 0.55f); P[P_loud] = 1.25f * up; }
+  // pipes of equal length, the two banks joined, a wider pipe and a small silencer that takes away the noise and leaves the notes
+  if (at == 2) { P[P_mufVol] = f_max(can * 0.4f, 1); P[P_mufAbs] = 0.3f; P[P_mufType] = 0; P[P_priUneven] *= 0.25f; P[P_spread] *= 0.55f; if ((int)(P[P_exMode] + 0.5f) == 2) P[P_cross] = 2; P[P_tailDia] *= 1.08f; P[P_edge] *= 0.75f; P[P_pops] = oil ? 0 : f_max(f_min(P[P_pops], 0.55f), 0.45f); P[P_loud] = 1.6f * up; }
   s_build(s, 1); s->pipeAt = at; return 1;
 }
 float eaes_get_param(const eaes_engine* s, const char* n) { int i = paramIndex(n); return i < 0 ? 0.0f : s->e.P[i]; }

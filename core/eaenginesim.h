@@ -165,7 +165,7 @@ EAES_API void eaes_get_state(const eaes_engine*, eaes_state* out);
 
 /* --- every number, by name: "boost", "redline", "cr"... (core/params.h lists them) --- */
 EAES_API int eaes_set_param(eaes_engine*, const char* name, float value);     /* 1 if it exists */
-EAES_API int eaes_set_exhaust(eaes_engine*, int position);                      /* 0 as made, 1 valves shut, 2 valves open, 3 straight pipe, no catalyst: louder and it crackles */
+EAES_API int eaes_set_exhaust(eaes_engine*, int position);                      /* 0 as made, 1 valves open, 2 modified: equal pipes, X, small silencer. Louder and fuller, not rougher */
 EAES_API float eaes_get_param(const eaes_engine*, const char* name);
 
 /* Measures torque (Nm) at full throttle, faster than real time. Use it to fill your drivetrain's torque curve. */

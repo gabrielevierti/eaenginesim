@@ -9,8 +9,8 @@ const BOWS = {
   bike: { base: [58, 68, 72], edge: [24, 30, 33], hole: [0, 41, 4], pts: [[6, 15], [11, 18], [13, 25], [14, 36], [12, 45], [6, 49]] },
 };
 const rgb = (c, k) => `rgb(${c.map(v => Math.max(0, Math.min(255, Math.round(v * k)))).join()})`;
-// s: pixels for one unit; th: how far the key is turned, in degrees; tag: how far the tag swings; small: no ring, for the button
-export function drawKey(g, cx, cy, s, th, { kind = 'modern', tag = 0, lit = false, small = false } = {}) {
+// s: pixels for one unit; th: how far the key is turned, in degrees; tag: how far the tag swings
+export function drawKey(g, cx, cy, s, th, { kind = 'modern', tag = 0, lit = false } = {}) {
   const B = BOWS[kind] || BOWS.modern, c = Math.cos(th * RAD), n = Math.sin(th * RAD), at = (u, z, off) => [cx + (u * c + off * n) * s, cy + (u * n - off * c + z) * s];
   const path = (pts, off) => { pts.forEach(([u, z], i) => g[i ? 'lineTo' : 'moveTo'](...at(u, z, off))); g.closePath(); };
   // the barrel
@@ -27,11 +27,10 @@ export function drawKey(g, cx, cy, s, th, { kind = 'modern', tag = 0, lit = fals
   };
   slab([[5, 0], [5, 17]], 1.3, [188, 198, 201], [96, 106, 110]);
   slab(B.pts, kind === 'old' ? 1.6 : 4, B.base, B.edge, B.hole);
-  if (small) return;
   // the ring goes through the hole, and the tag hangs from it whatever the key does
   const [hx, hy] = at(0, B.hole[1], 0), a = tag * RAD, rx = hx + Math.sin(a) * 7 * s, ry = hy + Math.cos(a) * 7 * s;
   g.beginPath(); g.arc(rx, ry, 7.5 * s, 0, P2); g.lineWidth = 1.7 * s; g.strokeStyle = '#cdd6d8'; g.stroke();
-  g.save(); g.translate(rx + Math.sin(a) * 7 * s, ry + Math.cos(a) * 7 * s); g.rotate(-a * 1.15); g.beginPath(); g.roundRect(-5.5 * s, -1.5 * s, 11 * s, 20 * s, 3 * s); g.fillStyle = '#c22a20'; g.fill(); g.strokeStyle = '#ef6a5d'; g.lineWidth = 0.9 * s; g.stroke(); g.beginPath(); g.arc(0, 2 * s, 1.5 * s, 0, P2); g.fillStyle = '#12181a'; g.fill(); g.restore();
+  g.save(); g.translate(rx + Math.sin(a) * 7 * s, ry + Math.cos(a) * 7 * s); g.rotate(-a * 1.15); g.beginPath(); g.roundRect(-5.5 * s, -1.5 * s, 11 * s, 13 * s, 3 * s); g.fillStyle = '#c22a20'; g.fill(); g.strokeStyle = '#ef6a5d'; g.lineWidth = 0.9 * s; g.stroke(); g.beginPath(); g.arc(0, 2 * s, 1.5 * s, 0, P2); g.fillStyle = '#12181a'; g.fill(); g.restore();
 }
 
 export class Lock {
@@ -39,8 +38,8 @@ export class Lock {
   constructor(canvas, names) { this.c = canvas; this.names = names; this.th = this.goal = STOPS[0]; this.v = this.tag = this.tv = 0; this.kind = 'modern'; this.at = 0; this.run = 0; this.calm = matchMedia('(prefers-reduced-motion: reduce)'); if (globalThis.ResizeObserver) new ResizeObserver(() => this.fit()).observe(canvas.parentElement); }
   fit() {
     const w = this.c.parentElement.clientWidth, h = this.c.parentElement.clientHeight, d = Math.min(3, devicePixelRatio || 1); if (!w || !h) return;
-    this.w = w; this.h = h; this.d = d; this.s = Math.min(h / 152, w / 160); this.cx = w / 2; this.cy = h / 2 - 5 * this.s; this.c.width = w * d; this.c.height = h * d;
-    this.names.forEach((b, i) => { const a = STOPS[i] * RAD, r = 40 * this.s + 4, x = this.cx + Math.sin(a) * r, y = this.cy - Math.cos(a) * r - (i === 1 || i === 2 ? 9 : 0); b.style.top = Math.max(0, y - 15) + 'px'; if (i < 2) { b.style.right = w - x + 'px'; b.style.left = 'auto'; } else b.style.left = x + 'px'; });
+    this.w = w; this.h = h; this.d = d; this.s = Math.min(h / 130, w / 150); this.cx = w / 2; this.cy = h / 2 - 6 * this.s; this.c.width = w * d; this.c.height = h * d;
+    this.names.forEach((b, i) => { const a = [-76, -17, 17, 76][i] * RAD, r = 40 * this.s + 4, x = this.cx + Math.sin(a) * r, y = this.cy - Math.cos(a) * r - (i === 1 || i === 2 ? 7 : 0); b.style.top = Math.max(0, y - 15) + 'px'; if (i < 2) { b.style.right = w - x + 'px'; b.style.left = 'auto'; } else b.style.left = x + 'px'; });
     this.draw();
   }
   // where the key is meant to be; a finger on it gives the angle itself
