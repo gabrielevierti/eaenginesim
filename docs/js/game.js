@@ -76,6 +76,9 @@ export class Engine {
   load(what) { this.#spec = specOf(what); this.#post({ t: 'load', spec: { params: { ...this.#spec.params }, cyl: this.#spec.cyl }, keep: this.#on, live: { throttle: this.#thr, ignition: this.#on ? 1 : 0, starter: this.#cranking ? 1 : 0, mode: this.#drive === 2 ? 4 : this.#on && this.#drive && !this.#cranking ? 3 : 0, holdRpm: this.#rpm } }); }
   get idle() { return this.#spec.params.idle; } get redline() { return this.#spec.params.redline; } get output() { return this.#out; } get state() { return this.#out; }
   start() { if (this.#on) return; this.#on = true; this.#cranking = 1; this.#post({ t: 'set', v: { ignition: 1, starter: 1 } }); if (this.#drive !== 2) this.#post({ t: 'set', v: { mode: 0 } }); }
+  // as the driver does it: key on (the fuel pump primes), then the starter for as long as it is held
+  ignition(on) { if (!on) return this.stop(); if (this.#on) return; this.#on = true; this.#post({ t: 'set', v: { ignition: 1, ...(this.#drive !== 2 ? { mode: 0 } : {}) } }); }
+  starter(held) { this.#cranking = 0; this.#post({ t: 'set', v: { starter: held ? 1 : 0 } }); if (!held) this.#mode(); }
   stop() { this.#on = false; this.#cranking = 0; this.#post({ t: 'set', v: { ignition: 0, starter: 0, throttle: 0 } }); if (this.#drive !== 2) this.#post({ t: 'set', v: { mode: 0 } }); }
 
   // The complete loop: call it every frame with what the car is doing (loop.js lists the names), then read output.

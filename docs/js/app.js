@@ -1,7 +1,7 @@
 import { T } from './text.js';
 import { LAYOUTS, layoutById, cylinders, crankPins, firingOrder, intervals, evenFire, balance } from './layouts.js';
 import { SIMPLE_DEFAULT, design, toSpec, release, PIPES, HUMS } from './designer.js';
-import { CARS, CHECKED, carById } from './cars.js';
+import { CARS, CHECKED, carById, startOf } from './cars.js';
 import { SECTIONS, PARAM, PRESETS, LIVE, RETUNE } from './params.js';
 import { Audio, wasmBytes, wav, zip } from './audio.js';
 import { Panel } from './panel.js';
@@ -80,21 +80,33 @@ function drive(dt) {
 function onAudio(m) {
   if (m.t === 'tele') {
     const o = {}; audio.names.forEach((k, i) => (o[k] = m.T[i])); if (tele) for (const k of ['torque', 'power', 'egt', 'adv', 'lambda', 'boost']) o[k] = tele[k] + (o[k] - tele[k]) * 0.12; tele = o;
-    const was = running; running = o.running > 0.5 && (o.rpm > 60 || spec.params.evKw > 0); if (was && !running && wanted && !crankT) { wanted = false; say('stalled'); push(); drawStart(); }
+    const was = running; running = o.running > 0.5 && (o.rpm > 60 || spec.params.evKw > 0); if (was && !running && wanted && !crankT) { wanted = turnsKey(); say('stalled'); push(); drawStart(); }
     load = m.load;
   } else if (m.t === 'quality') quality = m.q;
   else if (m.t === 'wave') { wave = { ...m, live: true }; paneLive(); }
   else if (m.t === 'rec') { deliver(`${slug()}.wav`, wav(m.chunks, m.sr), 'audio/wav'); }
 }
+// Three ways to start: a button (one tap, the electronics do the rest), a key that is turned and held, and on a motorcycle the key first and then the starter button, held
+const startKind = () => { const c = theCar(); return c ? startOf(c) : 'button'; }, turnsKey = () => /key|bike/.test(startKind()); let pressed = false, held = false, keyT = 0;
+const wake = async () => { if (!audio.ctx) audio.post({ t: 'load', spec: specFor(), keep: false, live: controls() }); await audio.start(); audio.post({ t: 'mix', v: { ex: mix.ex, in: mix.in, me: mix.me, bo: mix.bo } }); audio.post({ t: 'quality', v: mix.q ?? -1 }); push(); };
+function keyDown() {
+  if (pressed) return; pressed = true; if (wanted && running) { startStop(); return; }
+  const off = !wanted; if (off) { clearTimeout(timers.sleep); wanted = true; crankT = 0; say('keyOn'); drawStart(); wake().catch(e => console.error(e)); } keyT = setTimeout(turn, off ? 420 : 0);
+}
+// turned on to Start, for as long as the finger stays. The very first time the phone wants a tap before it lets a page make sound
+function turn() { if (!pressed || !wanted) return; if (audio.ctx?.state !== 'running' || !tele) { keyT = setTimeout(turn, 60); return; } held = true; crankT = performance.now(); say('cranking'); push(); drawStart(); }
+function keyUp() { if (!pressed) return; pressed = false; clearTimeout(keyT); if (held) { held = false; crankT = 0; push(); say(running ? (car && !car.neutral ? 'hintRoad' : 'hintGas') : 'keyShort'); drawStart(); } else if (wanted && audio.ctx?.state !== 'running') wake().catch(e => console.error(e)); }
+// for whoever needs a running engine and has no finger on the key
+async function getGoing() { if (!wanted) return startStop(); if (!running && !crankT) { crankT = performance.now(); say('cranking'); push(); drawStart(); } }
 async function startStop() {
-  if (wanted) { wanted = false; auto = 0; crankT = 0; holdRpm = null; pull = null; if (car) car.to(0); push(); drawStart(); say('hintStart'); later('sleep', () => { if (!wanted && audio.ctx) audio.ctx.suspend(); }, 8000); return; }      // engine off: after the last echo the sound sleeps too
+  if (wanted) { wanted = false; auto = 0; crankT = 0; holdRpm = null; pull = null; if (car) car.to(0); push(); drawStart(); say(turnsKey() ? 'keyOff' : 'hintStart'); later('sleep', () => { if (!wanted && audio.ctx) audio.ctx.suspend(); }, 8000); return; }      // engine off: after the last echo the sound sleeps too
   clearTimeout(timers.sleep); wanted = true; crankT = performance.now(); say('cranking'); drawStart();
   if (!audio.ctx) audio.post({ t: 'load', spec: specFor(), keep: false, live: controls() });
   try { await audio.start(); } catch (e) { console.error(e); say('noAudio'); wanted = false; crankT = 0; drawStart(); return; }
   audio.post({ t: 'mix', v: { ex: mix.ex, in: mix.in, me: mix.me, bo: mix.bo } }); audio.post({ t: 'quality', v: mix.q ?? -1 }); push();
 }
 const say = k => { message = k; $('msg').textContent = t(k); $('msg').classList.remove('fast'); };
-const drawStart = () => { $('start').classList.toggle('on', wanted); $('start').lastElementChild.textContent = t(wanted ? 'stop' : 'start'); };
+const drawStart = () => { const b = $('start'), k = turnsKey(), at = !wanted ? 'off' : crankT ? 'crank' : k && !running ? 'on' : 'run'; b.classList.toggle('on', wanted); b.dataset.kind = k ? startKind() : 'button'; b.dataset.at = at; b.lastElementChild.textContent = t(!k ? (wanted ? 'stop' : 'start') : { off: 'kKey', on: 'kHold', crank: 'kStart', run: 'kOff' }[at]); b.setAttribute('aria-label', t(wanted ? 'stop' : 'start')); };
 
 // ---------------------------------------------------------------- dyno, in workers
 const pool = [], CORES = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)); let job = 0, dyno = null, before = null, pinned = saved.pinned || null, busyDyno = false, wasmB = null;
@@ -137,7 +149,8 @@ function frame(now) {
   if (pull) { pull.t += dt; pull.rpm = Math.min(pull.from + (pull.to - pull.from) * Math.max(0, pull.t - 0.8) / pull.dur, pull.to); gas = 1; if (pull.rpm >= pull.to) { pull = null; gas = 0; say('hintGas'); } push(); }
   else if (!holdRpm) drive(dt * slow); else if (gas !== g0) push();
   for (const [id, v, v0] of [['pedal', gas, g0], ['brake', brake, b0]]) if (v !== v0) { const f = $(id); f.firstElementChild.style.height = v * 100 + '%'; f.setAttribute('aria-valuenow', Math.round(v * 100)); }
-  if (crankT) { const s = now - crankT; if ((tele && running && (tele.rpm > spec.params.idle * 0.75 || spec.params.evKw > 0) && s > 500) || s > 4500) { crankT = 0; push(); say(running ? (car && !car.neutral ? 'hintRoad' : 'hintGas') : 'stalled'); if (!running) { wanted = false; drawStart(); } } }
+  if (held) { if (running && tele && tele.rpm > spec.params.idle * 0.75 && message !== 'keyGo') say('keyGo'); }
+  else if (crankT) { const s = now - crankT; if ((tele && running && (tele.rpm > spec.params.idle * 0.75 || spec.params.evKw > 0) && s > 500) || s > 4500) { crankT = 0; push(); say(running ? (car && !car.neutral ? 'hintRoad' : 'hintGas') : 'stalled'); if (!running) wanted = false; drawStart(); } }
   const rpm = tele && audio.ctx ? tele.rpm : 0; needle += (rpm - needle) * Math.min(1, dt * 24);
   if (now - reads > 110) { reads = now; readouts(); }
   if (document.visibilityState === 'visible' && $('stage').getBoundingClientRect().bottom > 0) dials.draw(panel(needle < 15 ? 0 : needle));
@@ -172,13 +185,13 @@ function readouts() {
 
 // ---------------------------------------------------------------- driving
 // a full-throttle run on the dyno, from low revs to the limiter
-function sweep() { if (!wanted) { startStop().then(() => setTimeout(() => wanted && sweep(), 2600)); return; } holdRpm = null; auto = 0; if (car) { car.to(0); car.speed = car.wheel = 0; } const red = spec.params.redline, from = Math.max(900, red * 0.16); pull = { t: 0, rpm: from, from, to: red, dur: 7 }; say('pulling'); push(); }
+function sweep() { if (!wanted || !running) { getGoing().then(() => setTimeout(() => running && sweep(), 3200)); return; } holdRpm = null; auto = 0; if (car) { car.to(0); car.speed = car.wheel = 0; } const red = spec.params.redline, from = Math.max(900, red * 0.16); pull = { t: 0, rpm: from, from, to: red, dur: 7 }; say('pulling'); push(); }
 // the lever. Touching it ends whatever the dyno was doing
 function lever(f) { if (pull || holdRpm) { pull = null; holdRpm = null; gas = 0; push(); if (tab === 'dyno') pane(); } if (!car) drive(0); auto = 0; const was = car.neutral; f(); if (was !== car.neutral && wanted && !crankT) say(car.neutral ? 'hintGas' : 'hintRoad'); readouts(); }
 const shift = d => lever(() => (d > 0 ? car.up() : car.down())), toGear = k => lever(() => car.to(k));
 const setBox = v => { road.auto = v; if (car) car.hand = 0; save(); if (tab === 'road') pane(); readouts(); };
 // Launch control with one finger: the first tap holds brake and gas, the second lets the brake go; touching a pedal gives them back to you.
-const launch = () => { if (!road.lc || (car && car.cvt)) return; const was = auto; if (!was) { lever(() => { if (car.neutral) car.up(); }); if (!wanted) startStop(); } auto = was === 1 ? (car && car.start === 1 ? 2 : 0) : was === 2 ? 0 : 1; if (!auto) gas = brake = 0; };
+const launch = () => { if (!road.lc || (car && car.cvt)) return; const was = auto; if (!was) { lever(() => { if (car.neutral) car.up(); }); getGoing(); } auto = was === 1 ? (car && car.start === 1 ? 2 : 0) : was === 2 ? 0 : 1; if (!auto) gas = brake = 0; };
 // A second finger must work while the first holds a pedal. Phones make no 'click' out of it, so buttons answer to the touch itself;
 // the click that may follow is ignored, and a click from the keyboard still counts
 function tap(b, f) { let last = -1e9; b.addEventListener('pointerdown', e => { if (e.button) return; last = performance.now(); e.preventDefault(); f(); }); b.addEventListener('click', () => { if (performance.now() - last > 700) f(); }); }
@@ -192,8 +205,9 @@ function tap(b, f) { let last = -1e9; b.addEventListener('pointerdown', e => { i
   tap($('launch'), launch); tap($('gUp'), () => shift(1)); tap($('gDown'), () => shift(-1)); tap($('box'), () => setBox(!road.auto)); tap($('tc'), () => { road.tc = !road.tc; save(); say(road.tc ? 'tcOn' : 'tcOff'); if (tab === 'road') build(); });
   for (const n of ['touchstart', 'touchmove']) $('dash').addEventListener(n, e => { if (e.cancelable && !e.target.closest('#start')) e.preventDefault(); }, { passive: false });      // no zoom and no scroll with two thumbs on the pedals
   for (const n of ['gesturestart', 'contextmenu', 'selectstart']) $('dash').addEventListener(n, e => e.preventDefault());
-  $('start').onclick = startStop;
-  addEventListener('keydown', e => { const k = e.key.toLowerCase(); if (e.target.matches('input:not([type=range]),textarea,select') || (e.target.matches('input') && k.startsWith('arrow')) || $('dlg').open) return; if (k === 'arrowup' || k === 'w') { keyGas = true; auto = 0; e.preventDefault(); } else if (k === 'arrowdown' || k === 's' || k === 'b') { keyBrake = true; auto = 0; e.preventDefault(); } else if (e.repeat) return; else if (k === ' ' && !e.target.matches('button,summary')) { e.preventDefault(); startStop(); } else if (k === 'e') shift(1); else if (k === 'q') shift(-1); else if (k === 'n') toGear(0); else if (k >= '1' && k <= '8' && car && k <= car.ratios.length && !e.ctrlKey && !e.metaKey) toGear(+k); else if (k === 'l') launch(); else if (k === 'm') setBox(!road.auto); else if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); (e.shiftKey ? $('redo') : $('undo')).click(); } });
+  { const b = $('start'); b.onclick = e => { if (!turnsKey() || !e.detail) startStop(); }; b.onpointerdown = e => { if (!turnsKey() || e.button) return; b.setPointerCapture(e.pointerId); keyDown(); }; b.onpointerup = b.onpointercancel = keyUp; b.oncontextmenu = e => e.preventDefault(); }
+  addEventListener('keyup', e => { if (e.key === ' ') keyUp(); }); addEventListener('blur', keyUp);
+  addEventListener('keydown', e => { const k = e.key.toLowerCase(); if (e.target.matches('input:not([type=range]),textarea,select') || (e.target.matches('input') && k.startsWith('arrow')) || $('dlg').open) return; if (k === 'arrowup' || k === 'w') { keyGas = true; auto = 0; e.preventDefault(); } else if (k === 'arrowdown' || k === 's' || k === 'b') { keyBrake = true; auto = 0; e.preventDefault(); } else if (e.repeat) return; else if (k === ' ' && !e.target.matches('button,summary')) { e.preventDefault(); if (turnsKey()) keyDown(); else startStop(); } else if (k === 'e') shift(1); else if (k === 'q') shift(-1); else if (k === 'n') toGear(0); else if (k >= '1' && k <= '8' && car && k <= car.ratios.length && !e.ctrlKey && !e.metaKey) toGear(+k); else if (k === 'l') launch(); else if (k === 'm') setBox(!road.auto); else if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); (e.shiftKey ? $('redo') : $('undo')).click(); } });
   addEventListener('keyup', e => { const k = e.key.toLowerCase(); if (k === 'arrowup' || k === 'w') keyGas = false; if (k === 'arrowdown' || k === 's' || k === 'b') keyBrake = false; }); addEventListener('blur', () => { keyGas = keyBrake = false; gasTo = brakeTo = 0; }); document.addEventListener('visibilitychange', () => { if (document.hidden) { keyGas = keyBrake = false; gasTo = brakeTo = 0; } });
 }
 
@@ -398,7 +412,7 @@ function roadLive() {
   fill(A, [[t('rSpeed'), nf((s.roadSpeed || 0) * 3.6) + ' km/h'], [t('rdWheel'), nf((s.wheelSpeed || 0) * (car ? car.wheelR : 0) * 3.6) + ' km/h'], [t('rdSlip'), nf((s.slipSpeed || 0) * 3.6) + ' km/h'], [t('rdLoad'), nf((s.tyreLoad || 1) * 100) + ' %'], [t('rdAirS'), nf((s.airSpeed || 0) * 3.6) + ' km/h'], [t('rdRatio'), s.gear ? `${s.gear}, ${nf(s.gearRatio, 2)}:1` : 'N']]);
   fill(B, [[t('rdWT'), nf(o.wheelTorque) + ' Nm'], [t('rdWJ'), nf(o.wheelInertia, 1) + ' kg m²'], [t('rdET'), nf(o.torque) + ' Nm'], [t('rPow'), nf(o.power * PSK()) + ' ' + t('pow')], [t('rdLock'), !(o.clutchMax > 1) ? t('rdOpen') : o.clutchLock > 0.5 ? t('rdLocked') : t('rdSlipping')], [t('rdFuel'), lit > 0 && lit < 400 ? `${nf(lit, 1)} L/100 km` : `${nf(o.fuel, 2)} g/s`]]);
 }
-function holdCtl() { const box = el('div', { className: 'q', style: 'padding:6px 0;flex:1 1 260px' }); const draw = () => { const red = spec.params.redline, b = el('b', {}, holdRpm ? nf(holdRpm) + ' ' + t('rpm') : ''), i = el('input', { type: 'range', min: 600, max: red, step: 50, value: holdRpm || red * 0.5, 'aria-label': t('hold') }), p = () => i.style.setProperty('--p', (i.value - 600) / (red - 600) * 100 + '%'); p(); i.addEventListener('input', () => { holdRpm = +i.value; b.textContent = nf(holdRpm) + ' ' + t('rpm'); p(); push(); if (!wanted) startStop(); off.hidden = false; }); const off = el('button', { className: 'back', style: 'display:inline;color:var(--red);font-weight:600;text-decoration:underline', hidden: !holdRpm, on: { click: () => { holdRpm = null; push(); draw(); } } }, t('holdOff')); box.replaceChildren(el('div', { className: 'val' }, el('span', { style: 'font-weight:700' }, t('hold')), b), i, off); }; draw(); return box; }
+function holdCtl() { const box = el('div', { className: 'q', style: 'padding:6px 0;flex:1 1 260px' }); const draw = () => { const red = spec.params.redline, b = el('b', {}, holdRpm ? nf(holdRpm) + ' ' + t('rpm') : ''), i = el('input', { type: 'range', min: 600, max: red, step: 50, value: holdRpm || red * 0.5, 'aria-label': t('hold') }), p = () => i.style.setProperty('--p', (i.value - 600) / (red - 600) * 100 + '%'); p(); i.addEventListener('input', () => { holdRpm = +i.value; b.textContent = nf(holdRpm) + ' ' + t('rpm'); p(); push(); getGoing(); off.hidden = false; }); const off = el('button', { className: 'back', style: 'display:inline;color:var(--red);font-weight:600;text-decoration:underline', hidden: !holdRpm, on: { click: () => { holdRpm = null; push(); draw(); } } }, t('holdOff')); box.replaceChildren(el('div', { className: 'val' }, el('span', { style: 'font-weight:700' }, t('hold')), b), i, off); }; draw(); return box; }
 function paneDyno() {
   if (tab !== 'dyno' || !dyno || !$('cPow')) return; const X = [0, dyno.red * 1.02], fx = v => (v ? nf(v / 1000, v % 1000 ? 1 : 0) + 'k' : '0'), fxt = v => nf(v) + ' ' + t('rpm'), K = PSK(), get = (d, f) => d.p.map(q => (q ? f(q) : null)), vline = running && tele ? tele.rpm : null;
   const draw = (id, f, col, { fy, unit = '', zero, h = 190, name } = {}) => { const cv = $(id); if (!cv) return; const all = [dyno, before, pinned].filter(Boolean).flatMap(d => get(d, f)).filter(v => v != null); if (!all.length) return; const mx = Math.max(...all), mn = Math.min(...all), pad = (mx - mn) * 0.12 || 1, y = zero ? [0, mx * 1.1] : [mn - pad, mx + pad], s = []; const F = v => (fy || nf)(v) + unit; if (before) s.push({ x: before.x, y: get(before, f), color: '--ghost', width: 2, name: t('before'), fmt: F }); if (pinned) s.push({ x: pinned.x, y: get(pinned, f), color: '--s3', width: 2, dash: [5, 4], name: t('pinned'), fmt: F }); const ys = get(dyno, f), top = ys.reduce((a, v, i) => (v != null && (a < 0 || v > ys[a]) ? i : a), -1); s.push({ x: dyno.x, y: ys, color: col, width: 2.6, name, fmt: F, mark: zero && top >= 0 && dyno.done ? top : null }); const cr = zero && isStock() ? theCar() : null; if (cr) { const pw = id === 'cPow'; s.push({ x: [pw ? cr.psAt : plateau(cr)], y: [pw ? psOut(cr.ps) : cr.nm], color: '--s3', name: t('declared'), fmt: F, mark: 0 }); y[1] = Math.max(y[1], s[s.length - 1].y[0] * 1.06); } lines(cv, { series: s, x: X, y, fx, fxt, fy: fy || (v => nf(v)), h, vline }); };
@@ -432,7 +446,7 @@ setInterval(() => { soundPlots(); const qn = $('qNow'); if (qn) qn.textContent =
 let recOn = false; const slug = () => engineName().normalize('NFD').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'engine';
 let hostSave = null; if (globalThis.claude?.use) globalThis.claude.use('downloads').then(d => (hostSave = d)).catch(() => {});
 async function deliver(name, data, type) { const blob = data instanceof Blob ? data : new Blob([data], { type }); if (hostSave) { try { await hostSave.save({ filename: name, data: blob }); } catch (e) { console.warn(e); } return; } const a = el('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); }
-async function record() { if (!recOn) { if (!wanted) await startStop(); audio.post({ t: 'rec', on: true }); } else audio.post({ t: 'rec', on: false }); recOn = !recOn; const b = $('rec'); if (b) b.textContent = t(recOn ? 'sRecStop' : 'sRec'); }
+async function record() { if (!recOn) { await getGoing(); audio.post({ t: 'rec', on: true }); } else audio.post({ t: 'rec', on: false }); recOn = !recOn; const b = $('rec'); if (b) b.textContent = t(recOn ? 'sRecStop' : 'sRec'); }
 function loops() { const red = spec.params.redline, lo = Math.max(900, Math.round(spec.params.idle / 50) * 50); loopFiles = []; $('loopGo').disabled = true; worker(0).postMessage({ t: 'loops', id: ++job, spec: { params: spec.params, cyl: spec.cyl }, rpms: Array.from({ length: 8 }, (_, i) => Math.round(lo * Math.pow(red / lo, i / 7) / 50) * 50), mix }); if (dyno && !dyno.done) later('dyno', runDyno, 100); }
 const enc = s => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(s)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const pack = () => 'e-' + enc(isStock() && !state.name ? { c: state.car, e: state.pipe, h: state.hum } : { e: state.pipe, h: state.hum, n: engineName(), s: state.simple, o: state.over, c: state.car });
@@ -471,7 +485,7 @@ function refresh() { binds.forEach(f => f()); if (document.activeElement !== $('
 function build() {
   binds.length = 0; document.querySelectorAll('[data-t]').forEach(e => (e.textContent = t(e.dataset.t))); document.querySelectorAll('[data-la]').forEach(e => e.setAttribute('aria-label', t(e.dataset.la)));
   document.querySelectorAll('#mode button').forEach(b => press(b, b.dataset.v === mode)); document.body.classList.toggle('expert', mode === 'expert'); $('simple').hidden = mode !== 'simple'; $('expert').hidden = mode !== 'expert';
-  if (mode === 'simple') buildSimple(); else buildExpert(); refresh(); drawStart(); message = message || 'hintStart'; tabs(); pane(); if (dyno && dyno.p.some(Boolean)) { results(); if (dyno.done) advise(); } stripOf = ''; readouts(); $('undo').disabled = !hist.length; $('redo').disabled = !future.length;
+  if (mode === 'simple') buildSimple(); else buildExpert(); refresh(); drawStart(); message = message && message !== 'hintStart' && message !== 'keyOff' ? message : turnsKey() ? 'keyOff' : 'hintStart'; tabs(); pane(); if (dyno && dyno.p.some(Boolean)) { results(); if (dyno.done) advise(); } stripOf = ''; readouts(); $('undo').disabled = !hist.length; $('redo').disabled = !future.length;
 }
 $('mode').onclick = e => { if (e.target.dataset.v) { mode = e.target.dataset.v; save(); build(); } };
 $('undo').onclick = () => { if (hist.length) { future.push(lastSnap); restore(hist.pop()); } }; $('redo').onclick = () => { if (future.length) { hist.push(lastSnap); restore(future.pop()); } };

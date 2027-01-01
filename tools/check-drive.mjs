@@ -9,7 +9,8 @@ const bytes = readFileSync(new URL('../core/eaenginesim.wasm', import.meta.url))
 export function drive(c) {
   const spec = toSpec({ simple: c.simple, over: {} }), p = spec.params, blank = () => new Float32Array(128); let tele = null, link = null, acc = 0; const h = new EngineHost(bytes, sr, m => { if (m.t === 'tele') tele = m.T; }), names = h.sim.tnames, o = {};
   h.quality = 0; h.message({ t: 'load', spec, live: { ignition: 1, starter: 1, throttle: 0, mode: 0 } }); h.wantQ = 2; h.setQuality(2); const run = n => { for (let i = 0; i < n; i++) h.process([blank(), blank()], blank(), blank(), blank(), blank()); };
-  run(340); h.message({ t: 'set', v: { starter: 0 } }); run(340); const car = new Car(carFrom(p, c.simple, { powerAt: c.psAt, torque: c.nm, torqueAt: c.nmAt, cla: c.down }));
+  run(340); for (let i = 0; i < 40 && !c.ev && !(tele && tele[names.indexOf('running')] > 0.5 && tele[names.indexOf('rpm')] > p.idle * 0.7); i++) run(38);      // the key is held until the engine catches
+  h.message({ t: 'set', v: { starter: 0 } }); run(340); const car = new Car(carFrom(p, c.simple, { powerAt: c.psAt, torque: c.nm, torqueAt: c.nmAt, cla: c.down }));
   let gas = 0, brake = 0, phase = 0, t0 = 0, open = 0, worst = 0, when = '', high = 0, t100 = 0, launched = 0, top = 0; const go = Math.min(c.simple.top * 0.62, 160) / 3.6;
   for (let f = 0; f < 60 * 70; f++) {
     const t = f * dt, G = phase === 2 ? 0 : 1, B = phase === 0 || phase === 2 ? 1 : 0; gas += (G - gas) * Math.min(1, dt * 18); brake += (B - brake) * Math.min(1, dt * 18);

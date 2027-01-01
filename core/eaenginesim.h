@@ -95,6 +95,9 @@ EAES_API const char* eaes_layout_id(int index);
 
 /* --- driving it --- */
 EAES_API void eaes_start(eaes_engine*);                       /* starter motor, then idle */
+/* or as the driver does it: key on (the fuel pump primes), starter for as long as it is held, key off. Let go too soon and it does not start */
+EAES_API void eaes_ignition(eaes_engine*, int on);
+EAES_API void eaes_starter(eaes_engine*, int held);
 EAES_API void eaes_start_running(eaes_engine*, float rpm);    /* already running */
 EAES_API void eaes_stop(eaes_engine*);
 EAES_API void eaes_set_throttle(eaes_engine*, float zero_to_one);

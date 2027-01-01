@@ -16,6 +16,17 @@ static int wrong = 0;
 static std::string failed;
 static void check(bool ok, const char* what) { if (!ok) { wrong++; failed += std::string("  - ") + what + "\n"; } printf("%s  %s\n", ok ? "ok   " : "WRONG", what); fflush(stdout); }
 
+// key on without the starter: a still crank. Starter held too little: nothing. Held: it runs. Key off: it stops
+static void keys() {
+  bool ok = true;
+  for (const char* id : {"volkswagen-golf-gti-mk1", "honda-cbr-600-rr", "audi-a4-1-9-tdi", "ford-mustang-1965"}) {
+    eaes_engine* e = eaes_create(48000, EAES_MEDIUM); ok = ok && eaes_load_car(e, id) == 1; std::vector<float> b(480); eaes_state s; auto run = [&](float t) { for (int i = 0; i < (int)(t * 100); i++) eaes_render(e, b.data(), 480, 1); eaes_get_state(e, &s); };
+    eaes_ignition(e, 1); run(1); ok = ok && !s.running && s.rpm < 5; eaes_starter(e, 1); run(0.15f); eaes_starter(e, 0); run(1.5f); ok = ok && !s.running;
+    eaes_starter(e, 1); run(3); eaes_starter(e, 0); run(1); ok = ok && s.running && s.rpm > 300; eaes_ignition(e, 0); run(5); ok = ok && !s.running; eaes_destroy(e);
+  }
+  check(ok, "key, starter held and let go too soon");
+}
+
 // every car at every level: starts, idles, reaches the red line, never leaves -1..1
 static void cars() {
   int bad = 0;
@@ -131,4 +142,4 @@ static void threads() {
   go = false; audio.join(); eaes_destroy(e); check(fine, "game and audio on two threads");
 }
 
-int main(int n, char** a) { if (n > 1 && std::string(a[1]) == "boost") { boost(); limiter(); return wrong; } cars(); loop(); gearbox(); nonsense(); boost(); limiter(); specs(); threads(); if (wrong) printf("%d things went wrong\n%s", wrong, failed.c_str()); else printf("all good\n"); return wrong; }
+int main(int n, char** a) { if (n > 1 && std::string(a[1]) == "boost") { boost(); limiter(); return wrong; } keys(); cars(); loop(); gearbox(); nonsense(); boost(); limiter(); specs(); threads(); if (wrong) printf("%d things went wrong\n%s", wrong, failed.c_str()); else printf("all good\n"); return wrong; }

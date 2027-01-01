@@ -61,6 +61,19 @@ eaes_render(e, buffer, frames, 2);               // interleaved, about -1..1
 | `air_speed` | Pushes a little more air into the intake. |
 | `air_temperature`, `air_pressure` | Thin mountain air: less power, a different voice, more work for the turbo. |
 
+### Starting
+
+`eaes_start(e)` does everything: starter, first fire, idle. If the player has a key in his hand, give it to him:
+
+```c
+eaes_ignition(e, 1);      /* key on: the fuel pump primes */
+eaes_starter(e, 1);       /* held: the starter turns, out.rpm is about 200 to 500 */
+eaes_starter(e, 0);       /* let go. Too soon, and it does not start */
+eaes_ignition(e, 0);      /* off */
+```
+
+`state.running` tells when it has caught. In Unity: `Ignition(bool)` and `Starter(bool)`. In JavaScript: `e.ignition(true)` and `e.starter(true)`.
+
 ### Gearboxes
 
 The cars of the list know their own gearbox. For yours, set two numbers:
@@ -83,6 +96,9 @@ More numbers, all optional:
 | `dogs` | The clack of the gears of a motorcycle or a racing box. |
 | `dryClutch` | The rattle of a dry clutch when it is open. |
 | `tcBite` | How much of the traction control you hear. |
+| `stKind` | The starter: 0 silent, 1 modern, 2 old and direct, 3 motorcycle, 4 belt of a mild hybrid, 5 external, for racing. |
+| `stVol`, `prime` | Loudness of the starter and of the fuel pump. |
+| `stTurns` | Turns of the crank before it fires. |
 
 ### Moving the wheels
 

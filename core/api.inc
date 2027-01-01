@@ -74,7 +74,7 @@ struct eaes_engine {
   std::mutex guard;                                  // held only while an engine is swapped
   // starting sequence, loudness, resampling between the simulation and the output
   int pipeAt; float pipeWas[9];                      // the exhaust as it left the factory, while another one is on
-  int crank, dead; float level, peak, bright, body, air, gain, volume, best, lp[5]; float hist[5][4]; int phase;
+  int held = 0; int crank, dead; float level, peak, bright, body, air, gain, volume, best, lp[5]; float hist[5][4]; int phase;
   float late[5][64], gains[64]; double gainSum; int lateAt;      // the output waits for 64 samples, so that the volume can go down before a peak and not on it
   // published for the game thread
   std::atomic<float> st[22]; std::atomic<int> si[3];
@@ -160,7 +160,7 @@ float eaes_load_spec(eaes_engine* s, const eaes_spec* q) {
 int eaes_save_text(eaes_engine* s, char* out, int size) {
   int at = 0; char w[96]; auto put = [&](const char* c) { while (*c) { if (at < size - 1) out[at] = *c; at++; c++; } };
   put("# EAEngineSim engine\n"); std::lock_guard<std::mutex> l(s->guard); const Engine& e = s->e;
-  for (int i = 1; i < P_throttle; i++) if (i != P_cellMm) { std::snprintf(w, sizeof w, "%s %.6g\n", P_NAMES[i], (double)e.P[i]); put(w); }
+  for (int i = 1; i < P_COUNT; i++) if ((i < P_throttle && i != P_cellMm) || (i >= P_shiftDn && i != P_torqueMax && i != P_slipRpm)) { std::snprintf(w, sizeof w, "%s %.6g\n", P_NAMES[i], (double)e.P[i]); put(w); }
   for (int i = 0; i < (int)e.P[P_ncyl]; i++) { const CylIn& c = e.cylIn[i]; std::snprintf(w, sizeof w, "cyl %.6g %.6g %g %g\n", (double)c.bank, (double)c.fire, (double)c.line, (double)c.group); put(w); }
   if (size > 0) out[at < size ? at : size - 1] = 0; return at;
 }
@@ -168,6 +168,8 @@ int eaes_save_text(eaes_engine* s, char* out, int size) {
 // within limits, whatever arrives. Infinities and not-a-numbers are told by their bits: fast maths does not see them.
 static inline float s_ok(float v, float lo, float hi, float other = 0) { unsigned u; std::memcpy(&u, &v, 4); if ((u & 0x7f800000u) == 0x7f800000u) v = other; return v > lo ? (v < hi ? v : hi) : lo; }
 void eaes_start(eaes_engine* s) { s->on = 1; }
+void eaes_ignition(eaes_engine* s, int on) { if (!on) { s->on = 0; } else if (!s->on) s->on = 3; }
+void eaes_starter(eaes_engine* s, int held) { s->held = held != 0; }
 void eaes_start_running(eaes_engine* s, float rpm) { std::lock_guard<std::mutex> l(s->guard); s->on = 2; s->crank = 0; s->e.omega = rpm * 0.104719755f; s->e.running = 1; }
 void eaes_stop(eaes_engine* s) { s->on = 0; }
 void eaes_set_throttle(eaes_engine* s, float t) { s->throttle = s_ok(t, 0, 1); }
@@ -211,7 +213,8 @@ static void s_raw(eaes_engine* s, float* const ch[5], int n) {
   P[P_throttle] = s->throttle; P[P_ignition] = on ? 1.0f : 0.0f; P[P_load] = s->loadNm; P[P_loadJ] = s->loadJ;
   if (on == 1 && !e.running) { P[P_starter] = 1; s->crank++; } else P[P_starter] = e.running && e.omega * 9.5493f > P[P_idle] * 0.7f ? 0.0f : P[P_starter];
   if (e.running && on == 1 && e.omega * 9.5493f > P[P_idle] * 0.7f) s->on = 2;
-  if (!on) P[P_starter] = 0;
+  if (on != 1) P[P_starter] = s->held ? 1.0f : 0.0f;      // the key in the hand of the player
+  if (on == 3 && e.running && e.omega * 9.5493f > P[P_idle] * 0.7f) s->on = 2; else if (on == 2 && !e.running && e.omega < 1) s->on = 3;
   const int drive = s->drive, follow = drive == 1 && on == 2; P[P_mode] = drive == 2 ? 4.0f : follow ? 3.0f : 0.0f; if (follow) P[P_holdRpm] = s->rpm;
   if (drive == 2) {
     static const int to[13] = {P_driveW, P_clutchPed, P_assist, P_gearNo, -1, -1, P_ram, P_ambT, P_ambP, P_torqueCut, P_revLimit, P_torqueMax, P_slipRpm};
@@ -246,7 +249,7 @@ template <class F> static void s_process(eaes_engine* s, int frames, F put) {
       if (!(i & 15)) { s->air = 0.35f * f_clamp((0.72f - s->bright / (s->body + 1e-3f)) * 5, -1, 1); s->best = f_max(s->best * (1 - 0.4f / s->rate), s->level); s->gain = 0.56f * s->e.P[P_loud] / f_sqrt(s->level * s->best); }
       const int z = s->lateAt, o = s->lateAt = (z + 1) & 63; const float want = f_min(s->gain, 0.86f / s->peak); s->gainSum += (double)want - s->gains[z]; s->gains[z] = want; for (int c = 0; c < 5; c++) s->late[c][z] = y[c] * round;
       const float g = (float)(s->gainSum * (1.0 / 64)) * s->volume; put(at + i, s->late[0][o] * g, s->late[1][o] * g, s->late[2][o] * g, s->late[3][o] * g, s->late[4][o] * g);
-      s->volume += ((s->on || s->e.omega > 3 ? 1.0f : 0.0f) - s->volume) * 0.002f;
+      s->volume += ((s->on || s->held || s->e.omega > 3 ? 1.0f : 0.0f) - s->volume) * 0.002f;
     }
     at += n;
   }

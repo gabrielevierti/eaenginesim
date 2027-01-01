@@ -51,6 +51,8 @@ public class EAEngineSim : MonoBehaviour
     [DllImport(LIB)] static extern int eaes_load_text(IntPtr e, [MarshalAs(UnmanagedType.LPStr)] string text);
     [DllImport(LIB)] static extern void eaes_start(IntPtr e);
     [DllImport(LIB)] static extern void eaes_stop(IntPtr e);
+    [DllImport(LIB)] static extern void eaes_ignition(IntPtr e, int on);
+    [DllImport(LIB)] static extern void eaes_starter(IntPtr e, int held);
     [DllImport(LIB)] static extern void eaes_input_init(out Input i);
     [DllImport(LIB)] static extern void eaes_update(IntPtr e, ref Input i);
     [DllImport(LIB)] static extern void eaes_get_output(IntPtr e, out Output o);
@@ -90,6 +92,9 @@ public class EAEngineSim : MonoBehaviour
 
     public void StartEngine() { eaes_start(engine); }
     public void StopEngine() { eaes_stop(engine); }
+    /// As the driver does it: key on, then the starter for as long as it is held.
+    public void Ignition(bool on) { eaes_ignition(engine, on ? 1 : 0); }
+    public void Starter(bool held) { eaes_starter(engine, held ? 1 : 0); }
 
     /// The complete loop: the car drives the engine, the engine drives the car. Call it at every FixedUpdate.
     public Output Drive(Input car) { eaes_update(engine, ref car); eaes_get_output(engine, out answer); return answer; }
