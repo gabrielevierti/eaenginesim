@@ -6,42 +6,42 @@
 <meta name="claude:search" content="EAEngineSim, Extremely Accurate Engine Sim: engine simulator that runs in the browser: start 669 well-known cars, motorcycles and electric cars, from the Fiat Panda to a V10 Formula 1, drive them with launch control, or design a combustion engine from one to sixteen cylinders, start it, hear it and test it on a dyno. A simple mode asks for a few choices, an expert mode opens more than eighty parameters. Shows a rev counter with shift lights, dyno curves, cylinder pressure and the pressure waves in the pipes. Similar to Engine Simulator.">
 <meta name="description" content="Build a combustion engine, start it and hear it. A physical simulation in real time, in the browser.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#cfdad3" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#1b2522" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#1b1f23">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <header id="top">
   <h1>EAEngineSim</h1>
-  <input id="name" autocomplete="off" spellcheck="false" maxlength="40" data-la="engineName">
+  <button id="cars" type="button"><span><b id="who"></b><small id="result"><i id="rPow">–</i> hp, <i id="rTq">–</i> Nm</small></span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></button>
   <div class="tools">
-    <button id="undo" class="ib" data-la="undo"><svg viewBox="0 0 20 20"><path d="M7 4 3 8l4 4M3.5 8H12a4.5 4.5 0 0 1 0 9H8"/></svg></button>
-    <button id="redo" class="ib" data-la="redo"><svg viewBox="0 0 20 20"><path d="m13 4 4 4-4 4M16.500 8H8a4.500 4.500 0 0 0 0 9h4"/></svg></button>
-    <button id="cars" data-t="cars"></button>
-    <button id="garage" data-t="garage"></button>
-    <button id="share" data-t="share"></button>
+    <button id="garage" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.500 8.500 10 3.500l7.500 5V17h-15zM6 17v-5.500h8V17M6 14h8"/></svg><span data-t="garage"></span></button>
+    <button id="share" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 12.500V3M6.500 6 10 2.500 13.500 6M4 10v7h12v-7"/></svg><span data-t="share"></span></button>
   </div>
 </header>
+<nav id="views" role="tablist" data-la="views"><button type="button" role="tab" data-v="drive" data-t="vDrive"></button><button type="button" role="tab" data-v="build" data-t="vBuild"></button><button type="button" role="tab" data-v="lab" data-t="vLab"></button></nav>
 
 <main>
   <section id="stage" data-la="instruments">
     <canvas id="panel"></canvas>
-    <div id="result"><p><b id="rPow">–</b><span id="rPowU"></span></p><p><b id="rTq">–</b><span id="rTqU"></span></p></div>
+    <div id="quick"><div id="qEx"></div><div id="qPl"></div><div id="aids"><button id="box" type="button"></button><button id="tc" type="button"></button><button id="launch" type="button"></button></div></div>
   </section>
 
   <section id="dash" data-la="controls">
-    <button id="start"><i></i><svg viewBox="0 0 40 40" aria-hidden="true"><path class="tick" d="M9.400 9.400l2.400 2.400M20 5v3.400M30.600 9.400l-2.400 2.400"/><g class="slot"><circle cx="20" cy="20" r="10.500"/><rect x="17.800" y="8" width="4.400" height="24" rx="1.800"/></g></svg><span data-t="start"></span></button>
-    <div id="reads"></div>
-    <div id="drive">
-      <div id="gears"><div id="lock" role="group" aria-label="Key" hidden><button type="button" data-t="kAcc"></button><button type="button" data-t="kOn"></button><button type="button" data-t="kStart"></button></div><button id="gDown" data-la="gearDown">−</button><div id="strip" role="group" data-la="gearbox"></div><button id="gUp" data-la="gearUp">+</button><button id="box"></button><button id="tc">TC</button><button id="launch"></button></div>
-      <p id="msg" role="status"></p>
-    </div>
+    <div id="mini" aria-hidden="true"><i></i><b></b><span></span></div>
     <div id="brake" class="pedal" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-la="brake"><div class="fill"></div><span data-t="brake"></span></div>
-    <div id="pedal" class="pedal" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-la="gas"><div class="fill"></div><span data-t="gas"></span></div>
+    <div id="lock" role="group" data-la="kKey" hidden><canvas id="key"></canvas><button type="button" data-t="kOff"></button><button type="button" data-t="kAcc"></button><button type="button" data-t="kOn"></button><button type="button" data-t="kStart"></button></div>
+    <button id="start" type="button"><canvas id="tiny" width="108" height="96" aria-hidden="true"></canvas><span data-t="start"></span></button>
+    <p id="msg" role="status"></p>
+    <div id="gears" role="group" data-la="gearbox"><button id="gDown" type="button" data-la="gearDown">−</button><button id="gear" type="button">N</button><button id="gUp" type="button" data-la="gearUp">+</button></div>
+    <div id="reads"></div>
+    <div id="pedal" class="pedal" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-la="gas"><div class="fill"></div><span id="gasL"></span></div>
   </section>
 
   <section id="build">
-    <div class="seg big" id="mode" role="group" data-la="mode"><button data-v="simple" data-t="simple"></button><button data-v="expert" data-t="expert"></button></div>
+    <div class="bhead"><div class="seg" id="mode" role="group" data-la="mode"><button type="button" data-v="simple" data-t="simple"></button><button type="button" data-v="expert" data-t="expert"></button></div>
+      <button id="undo" class="ib" type="button" data-la="undo"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4 3 8l4 4M3.500 8H12a4.500 4.500 0 0 1 0 9H8"/></svg></button><button id="redo" class="ib" type="button" data-la="redo"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m13 4 4 4-4 4M16.500 8H8a4.500 4.500 0 0 0 0 9h4"/></svg></button></div>
+    <label class="nm"><span data-t="engineName"></span><input id="name" autocomplete="off" spellcheck="false" maxlength="40"></label>
     <div id="simple"></div>
     <div id="expert" hidden></div>
     <div id="advice"></div>
@@ -50,10 +50,10 @@
   <section id="lab">
     <nav class="tabs" id="tabs" role="tablist"></nav>
     <div id="pane"></div>
+    <p class="foot" data-t="foot"></p>
   </section>
 </main>
 
-<footer><p data-t="foot"></p></footer>
 <dialog id="dlg"></dialog>
 <noscript>EAEngineSim needs JavaScript.</noscript>
 <script type="module" src="js/app.js"></script>

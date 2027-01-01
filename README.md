@@ -34,24 +34,34 @@ The figures of 48 models were compared with public sources (the list is `CHECKED
 
 **Expert.** Every number is open: bore, stroke, valves, cam timing, runner and header lengths, turbo size, mixture, ignition map, limiter. You can make your own layout, up to 16 cylinders, with any firing order and uneven gaps. The crankshaft is worked out for you.
 
-In both modes you get a rev counter with shift lights and lamps, a dyno, a road, undo, a garage, and a link that holds the whole engine. There is no animated engine to look at: the processor of your phone works for the sound.
+In both modes you get a dyno, a road, undo, a garage, and a link that holds the whole engine. There is no animated engine to look at: the processor of your phone works for the sound.
+
+## The cockpit
+
+![A Golf GTI waiting for its key, a Ducati Panigale and an electric car being driven, on a phone](media/phone.png)
+
+Everything that controls a running engine is under your thumbs and never scrolls away. On a phone there are three rooms, **Drive**, **Engine** and **Tests**, and the pedals, the key and the gears stay where they are in all of them. On a computer the three are side by side.
+
+- **The instruments change with the machine.** A round rev counter for cars, a sweep across the whole screen with a huge gear number for motorcycles and modern racing cars, a power meter with regeneration for electric cars. They light up in the racing colour of the country the maker comes from: red for Italy, silver for Germany, green for Britain, blue for France.
+- **A real key.** Older and simpler cars, and motorcycles, have a lock with a key in it. Drag it to the right, or press and hold: Off, Ignition, On, then Start against a spring. It comes back by itself when you let go. Modern cars and electric ones have a button.
+- **What you change while driving** is right there: exhaust (or the voice of an electric car), where you listen from, automatic or manual gears, traction control, launch control.
 
 ## On the road
 
-![The Ferrari F2004 on a phone held sideways, after a launch control start](media/phone.png)
+![The 911 GT3 RS on the road: conditions on the left, the engine's answer on the right](media/road.png)
 
 Brake and gas are two equal pedals: the higher you press, the more you ask. Use them together, with two thumbs, from the keyboard or with a gamepad.
 
-- One lever for everything: N, then the gears. + goes up from neutral to first and on, − comes back; it reaches neutral only when the car is almost still.
+- + goes up from neutral to first and on, − comes back; it reaches neutral only when the car is almost still. Press the gear number to go to neutral.
 - Every car changes gear the way its kind of gearbox does. The times are typical of each kind, not measured car by car. A twin clutch takes 150 to 240 ms, a single-clutch robot 170 to 700, a racing sequential 60. An automatic with a torque converter slides from one gear to the next without letting go. By hand the foot lifts, the lever moves, the gas comes back: from a quarter of a second in a racing car to six tenths in a car of the Sixties.
-- Every engine starts like the real one. Modern cars have a button; older and simpler ones, and motorcycles, a key with its three positions: Ignition, On (the fuel pump primes) and Start, held until the engine runs. Let go too soon and it does not start. Which car has which was written from memory, by make, class and year.
-- The starter is simulated too: the slam of the solenoid, the rough teeth on the ring gear, loud only while a piston is being squeezed and lower in pitch at that moment, the motor that whistles down when you let go. It was set against published recordings of a V8 van, a Renault and a Yamaha, read from their spectrograms; no recording is included. There are four of them, a modern one with a reduction gear, the old direct one, the one of a motorcycle and the external one of racing cars, and the fuel pump that primes when the key goes on.
+- Every engine starts like the real one. Modern cars have a button; older and simpler ones, and motorcycles, a key: Ignition, On (relays click, the fuel pump primes) and Start, held until the engine runs. Let go too soon and it does not start. Which car has which was written from memory, by make, class and year.
+- The starter is simulated too: the slam of the solenoid, then the teeth of the pinion knocking on the ring gear, no two knocks alike, loud only while a piston is being squeezed, with the small motor growling underneath and the engine rocking on its mounts. A cold engine turns at about 190 rpm, an old one at 150, a motorcycle at 240. It was set against published recordings of a V8 van, a Renault, a VW Polo and a Yamaha, by comparing their spectra; no recording is included. There are four of them, a modern one with a reduction gear, the old direct one, the one of a motorcycle and the external one of racing cars, and the fuel pump that primes when the key goes on.
 - Hard changes are hard. Sports cars with a single or a twin clutch give the spark back on a full pipe: a crack from the exhaust and a thump through the body, strongest on the Lamborghinis, the Audi R8 and the BMW M5 V10 (`kick` in the library).
 - Motorcycles have gearboxes of their own: seamless on the modern MotoGP bikes, racing quickshifter, quickshifter both ways or only up, and by foot with the clutch. You hear the dogs engage, the heavy clunk from neutral to first, and the dry clutch of the old Ducatis. The ratios of 5 bikes come from makers' documents, those of the others are from memory.
 - The Kawasaki Ninja H2 chirps when you close the gas and between gears, as the air turns back through its supercharger.
 - The automatic mode watches your foot: a light one changes early, a heavy one near the red line, and under braking it goes down with a blip. − and + work in automatic too; after a few seconds it goes back to choosing by itself. A lower gear that would over-rev the engine waits until the car is slow enough.
 - Traction control lets the tyres slide just enough to pull at their best, instead of stopping the car. On motorcycles it lives in the engine: it skips sparks in a regular beat, and you hear it stutter.
-- Exhaust: factory, valves closed, valves open, or a straight pipe without catalyst, switched while the engine runs. The freer it is, the more it crackles on the overrun, between gears and after the blip of a downshift. In the library it is `eaes_set_exhaust()`.
+- Exhaust: factory, valves closed, valves open, or a straight pipe: silencer gutted, no catalyst, and petrol left on when you lift, as on a car modified to be heard two streets away. Switch it while the engine runs: the gas already in the pipes and in the cylinders stays there, so the revs do not move. The freer it is, the louder, and the more it crackles on the overrun, between gears and after the blip of a downshift. In the library it is `eaes_set_exhaust()`.
 - TC switches the traction control off: the wheels spin and the engine runs up to its limiter. Standing still, brake and gas together make a burnout. The squeal of the tyres belongs to this page only (`tyres.js`, volume in the Road tab; the recording is "Car tire squeal skid loop" by audible-edge, Tom Haigh, [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/), from [OpenGameArt](https://opengameart.org/content/car-tire-squeal-skid-loop)): the engine library makes engine sound and nothing else.
 - Launch control: standing still, brake and gas together, then release the brake. Or one tap on Launch and one on Go. Each car leaves in its own way: the speed of the engine depends on torque, weight, grip and driven wheels, from under 2,000 rpm for a diesel to about 10,000 for a MotoGP bike. Twin clutches and robots hold it electronically, a manual is held by foot and wavers a little, an automatic pushes against its own brakes. The stopwatch gives 0-100, 0-200 and 400 metres.
 - Choose tarmac, wet, gravel, grass or snow, the wind, the altitude, and drive in a tunnel.
@@ -64,7 +74,7 @@ Brake and gas are two equal pedals: the higher you press, the more you ask. Use 
 | N, 1 to 8 | neutral, or straight to a gear |
 | M | automatic or manual gearbox |
 | L | launch control |
-| Space | start and stop |
+| Space | start and stop; with a key, hold it to turn the key all the way |
 
 ## What is simulated
 
@@ -105,8 +115,6 @@ eaes_render(e, buffer, frames, 2);
 
 The Road tab of the page is exactly this loop, with the numbers that go back and forth.
 
-![The 911 GT3 RS on the road: conditions on the left, the engine's answer on the right](media/road.png)
-
 The 669 cars and bikes are built in. For an engine of your own the data sheet is enough: `eaes_load_spec()` finds the rest.
 
 One file to compile, no dependencies, three quality levels, from 4 to 40 engines on one core of a 2.6 GHz server. If you prefer recordings, the Sound tab exports WAV loops. Everything is in [SDK.md](SDK.md).
@@ -146,7 +154,8 @@ To add a car: one line in `docs/js/cars.js`, then `node tools/fit-cars.mjs <id>`
 | `docs/js/cars.js` | the cars |
 | `docs/js/game.js` | the module for browser games |
 | `docs/js/params.js` | the expert parameters and the examples |
-| `docs/js/panel.js` | the instruments |
+| `docs/js/panel.js` | the instruments, one cluster for each kind of machine |
+| `docs/js/key.js` | the lock and its key |
 | `docs/js/text.js` | every word the page shows |
 | `docs/js/car.js` | the car: tyres, gearbox, traction and launch control |
 
@@ -156,7 +165,7 @@ To add a parameter: one line in `core/params.h`, one in `docs/js/designer.js` fo
 
 The idea of an engine you can hear comes from [Engine Simulator](https://github.com/ange-yaghi/engine-sim) by Ange Yaghi (AngeTheGreat). EAEngineSim is a separate project written from scratch and shares no code with it.
 
-It uses the fonts Michroma and Titillium Web (SIL Open Font License).
+It uses the font Barlow Semi Condensed (SIL Open Font License).
 
 The names of cars and makers belong to their owners. They are used only to say which engine it is; EAEngineSim has no link with any maker.
 

@@ -238,6 +238,7 @@ template <class F> static void s_process(eaes_engine* s, int frames, F put) {
   if (s->wantQuality != s->quality) s_build(s, 1);
   // a little brighter above 900 Hz for small speakers, a slow gain that knows how loud this engine can get (half of the real difference between idle and full throttle stays), and a peak follower
   const float mx[5] = {s->mix[0], s->mix[0], s->mix[1], s->mix[2], s->mix[3]}, up = 43.0f / s->rate, dn = 1.3f / s->rate, sk = f_min(5650.0f / s->rate, 1.0f), rel = 1 - 5.0f / s->rate;
+  const float top = f_min(0.94f, 0.64f * f_pow(f_max(s->e.P[P_loud], 0.1f), 0.6f));      // a louder exhaust needs room above the others
   for (int at = 0; at < frames;) {
     int n = frames - at < 240 ? frames - at : 240; s_raw(s, ch, n);
     for (int i = 0; i < n; i++) {
@@ -247,7 +248,7 @@ template <class F> static void s_process(eaes_engine* s, int frames, F put) {
       // a single crack several times louder than the rest would push everything else down: round it off, as an ear or a microphone does
       const float over = x / (s->level * 2.6f), o2 = over * over, o4 = o2 * o2, o8 = o4 * o4, round = o8 > 0.004f ? 1 / f_sqrt(f_sqrt(f_sqrt(1 + o8))) : 1, xr = x * round; s->peak = xr > s->peak ? xr : s->peak * rel;
       if (!(i & 15)) { s->air = 0.35f * f_clamp((0.72f - s->bright / (s->body + 1e-3f)) * 5, -1, 1); s->best = f_max(s->best * (1 - 0.4f / s->rate), s->level); s->gain = 0.56f * s->e.P[P_loud] / f_sqrt(s->level * s->best); }
-      const int z = s->lateAt, o = s->lateAt = (z + 1) & 63; const float want = f_min(s->gain, 0.86f / s->peak); s->gainSum += (double)want - s->gains[z]; s->gains[z] = want; for (int c = 0; c < 5; c++) s->late[c][z] = y[c] * round;
+      const int z = s->lateAt, o = s->lateAt = (z + 1) & 63; const float want = f_min(s->gain, top / s->peak); s->gainSum += (double)want - s->gains[z]; s->gains[z] = want; for (int c = 0; c < 5; c++) s->late[c][z] = y[c] * round;
       const float g = (float)(s->gainSum * (1.0 / 64)) * s->volume; put(at + i, s->late[0][o] * g, s->late[1][o] * g, s->late[2][o] * g, s->late[3][o] * g, s->late[4][o] * g);
       s->volume += ((s->on || s->held || s->e.omega > 3 ? 1.0f : 0.0f) - s->volume) * 0.002f;
     }
@@ -277,7 +278,7 @@ int eaes_set_exhaust(eaes_engine* s, int at) {
   const float can = 2 * f_sqrt(PI / 4 * P[P_bore] * P[P_bore] * P[P_stroke] * P[P_ncyl] / 1000 / 2000); const int oil = P[P_fuel] > 1.5f && P[P_fuel] < 2.5f; const float up = P[P_mufType] > 0.5f ? 1.7f : 1;
   if (at == 1) { P[P_mufVol] = f_max(P[P_mufVol], can) * 1.5f; P[P_mufAbs] = f_min(0.75f, P[P_mufAbs] + 0.35f); P[P_edge] *= 0.8f; P[P_pops] *= 0.2f; P[P_loud] = 0.55f; }
   if (at == 2) { P[P_mufVol] *= 0.45f; P[P_mufAbs] *= 0.4f; P[P_mufType] = 0; P[P_edge] *= 0.9f; P[P_pops] = oil ? 0 : f_max(P[P_pops], 0.8f); P[P_loud] = 1.12f * up; }
-  if (at == 3) { P[P_mufVol] = 0; P[P_mufAbs] = 0.04f; P[P_mufType] = 0; P[P_cat] = 0; P[P_edge] *= 0.5f; P[P_pops] = oil ? 0 : 1.1f      /* without a silencer the wave is already sharp: sharpened further it only sounds torn */; P[P_loud] = 1.3f * up; }
+  if (at == 3) { P[P_mufVol] = 0; P[P_mufAbs] = 0; P[P_mufType] = 0; P[P_cat] = 0; P[P_edge] *= 0.8f; P[P_pops] = oil ? 0 : 1.9f; if (!oil) P[P_fuelCut] = 0; P[P_loud] = 1.6f * up; }
   s_build(s, 1); s->pipeAt = at; return 1;
 }
 float eaes_get_param(const eaes_engine* s, const char* n) { int i = paramIndex(n); return i < 0 ? 0.0f : s->e.P[i]; }

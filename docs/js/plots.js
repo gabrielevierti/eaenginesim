@@ -16,10 +16,10 @@ export function rpmFace() {
       c.fillStyle = '#0d1112'; c.beginPath(); c.arc(0, 0, r * 0.94, 0, 7); c.fill();
       c.lineWidth = r * 0.07; c.strokeStyle = '#c22c1f'; c.beginPath(); c.arc(0, 0, r * 0.85, ang(red), A1); c.stroke();
       for (let v = 0; v <= max + 1e-6; v += step / 4) { const a = ang(v * 1000), big = Math.abs(v / step - Math.round(v / step)) < 1e-6, l = big ? 0.15 : 0.07; c.strokeStyle = '#f1ead9'; c.lineWidth = big ? r * 0.032 : r * 0.014; c.beginPath(); c.moveTo(Math.cos(a) * r * 0.88, Math.sin(a) * r * 0.88); c.lineTo(Math.cos(a) * r * (0.88 - l), Math.sin(a) * r * (0.88 - l)); c.stroke(); }
-      { c.fillStyle = '#f1ead9'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = `${r * (hollow ? 0.125 : max / step > 11 ? 0.145 : 0.175)}px Michroma, sans-serif`; const q = hollow ? 0.625 : 0.59; for (let v = 0; v <= max; v += step) { const a = ang(v * 1000); c.fillText(v, Math.cos(a) * r * q, Math.sin(a) * r * q); } }
+      { c.fillStyle = '#f1ead9'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = `${r * (hollow ? 0.125 : max / step > 11 ? 0.145 : 0.175)}px Barlow, sans-serif`; const q = hollow ? 0.625 : 0.59; for (let v = 0; v <= max; v += step) { const a = ang(v * 1000); c.fillText(v, Math.cos(a) * r * q, Math.sin(a) * r * q); } }
     }
     c.drawImage(face, x - r, y - r, 2 * r, 2 * r); c.save(); c.translate(x, y); c.textAlign = 'center'; c.textBaseline = 'middle';
-    if (!hollow) { c.fillStyle = '#f1ead9'; c.font = `${r * 0.2}px Michroma, sans-serif`; c.fillText(Math.round(rpm / 10) * 10, 0, r * 0.62); }
+    if (!hollow) { c.fillStyle = '#f1ead9'; c.font = `${r * 0.2}px Barlow, sans-serif`; c.fillText(Math.round(rpm / 10) * 10, 0, r * 0.62); }
     c.rotate(ang(rpm)); c.fillStyle = '#f0532d'; c.beginPath(); const t = hollow ? 0.46 : -0.2; c.moveTo(r * t, -r * 0.035); c.lineTo(r * 0.8, -r * 0.012); c.lineTo(r * 0.8, r * 0.012); c.lineTo(r * t, r * 0.035); c.fill();
     if (!hollow) { c.fillStyle = '#2a3133'; c.beginPath(); c.arc(0, 0, r * 0.13, 0, 7); c.fill(); c.strokeStyle = '#6d7877'; c.lineWidth = 1; c.stroke(); }
     c.restore();
@@ -28,7 +28,7 @@ export function rpmFace() {
 const nice = (lo, hi, n) => { const raw = (hi - lo) / n || 1, m = Math.pow(10, Math.floor(Math.log10(raw))), s = [1, 2, 2.5, 5, 10].find(k => k * m >= raw) * m, out = []; for (let v = Math.ceil(lo / s - 1e-9) * s; v <= hi + s * 1e-6; v += s) out.push(+v.toFixed(10)); return out; };
 // o: {series:[{x,y,color,width,dash,name,fmt,quiet}], x:[lo,hi], y:[lo,hi], xt: ticks, fx, fy, xl, h, zones:[[a,b,color]], vline, log}
 export function lines(cv, o) {
-  const [c, w, h] = fit(cv, o.h || 200), F = '13px Titillium, sans-serif'; c.font = F; const ink = color('--soft'), grid = color('--line');
+  const [c, w, h] = fit(cv, o.h || 200), F = '13px Barlow, sans-serif'; c.font = F; const ink = color('--soft'), grid = color('--line');
   const lx = o.log ? v => Math.log10(Math.max(v, 1e-6)) : v => v, ys = o.log ? [] : nice(o.y[0], o.y[1], h < 150 ? 3 : 4); if (o.log) for (let e = Math.ceil(lx(o.y[0])); e <= lx(o.y[1]); e++) ys.push(10 ** e);
   const fy = o.fy || (v => String(v)), fx = o.fx || (v => String(v)), L = Math.max(26, ...ys.map(v => c.measureText(fy(v)).width)) + 8, Rr = 8, Tt = 8, Bb = 24, X = v => L + (v - o.x[0]) / (o.x[1] - o.x[0]) * (w - L - Rr), Y = v => h - Bb - (lx(v) - lx(o.y[0])) / (lx(o.y[1]) - lx(o.y[0])) * (h - Bb - Tt);
   (o.zones || []).forEach(([a, b, col]) => { c.fillStyle = col; c.globalAlpha = 0.13; c.fillRect(X(a), Tt, X(b) - X(a), h - Bb - Tt); c.globalAlpha = 1; });
@@ -54,7 +54,7 @@ export function waveMap(cv, m, o) {                    // m: 120 rows (angle) of
   let mean = 0, q = 0; m.forEach(r => r.forEach(v => (mean += v))); mean /= 120 * n; m.forEach(r => r.forEach(v => (q += (v - mean) ** 2))); const A = Math.max(Math.sqrt(q / (120 * n)) * 2.2, 0.01), mid = dark ? [44, 58, 52] : [236, 238, 234], hot = dark ? [240, 96, 78] : [176, 30, 20], cold = dark ? [92, 168, 232] : [22, 84, 146];
   const im = new ImageData(120, n); for (let x = 0; x < 120; x++) for (let y = 0; y < n; y++) { const k = Math.max(-1, Math.min(1, (m[x][y] - mean) / A)), t = Math.abs(k), to = k > 0 ? hot : cold, i = ((n - 1 - y) * 120 + x) * 4; for (let j = 0; j < 3; j++) im.data[i + j] = mid[j] + (to[j] - mid[j]) * t; im.data[i + 3] = 255; }
   const t = document.createElement('canvas'); t.width = 120; t.height = n; t.getContext('2d').putImageData(im, 0, 0); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.drawImage(t, L, 0, w - 2 * L, h - Bb);
-  c.fillStyle = color('--soft'); c.font = '13px Titillium, sans-serif'; [0, 180, 360, 540, 720].forEach((a, i) => { c.textAlign = i === 0 ? 'left' : i === 4 ? 'right' : 'center'; c.fillText(a + '°', L + a / 720 * (w - 2 * L), h - 6); });
+  c.fillStyle = color('--soft'); c.font = '13px Barlow, sans-serif'; [0, 180, 360, 540, 720].forEach((a, i) => { c.textAlign = i === 0 ? 'left' : i === 4 ? 'right' : 'center'; c.fillText(a + '°', L + a / 720 * (w - 2 * L), h - 6); });
   c.strokeStyle = color('--ink'); c.lineWidth = 3; (o.open || []).forEach(([a, b]) => { const p = v => L + (((v % 720) + 720) % 720) / 720 * (w - 2 * L), y = o.top ? 1.5 : h - Bb - 1.5; const x0 = p(a), x1 = p(b); c.beginPath(); if (x1 > x0) { c.moveTo(x0, y); c.lineTo(x1, y); } else { c.moveTo(x0, y); c.lineTo(w - L, y); c.moveTo(L, y); c.lineTo(x1, y); } c.stroke(); });
   return { mean, A };
 }
@@ -62,7 +62,7 @@ export function waveMap(cv, m, o) {                    // m: 120 rows (angle) of
 // firing order as a ring of one full cycle
 export function ring(cv, cyl, o) {
   const [c, w, h] = fit(cv, 230), R = Math.min(w, h) / 2 - 26, cx = w / 2, cy = h / 2, P = (a, r) => [cx + Math.sin(a / 720 * 2 * Math.PI) * r, cy - Math.cos(a / 720 * 2 * Math.PI) * r]; c.strokeStyle = color('--line'); c.lineWidth = 10; c.beginPath(); c.arc(cx, cy, R, 0, 7); c.stroke();
-  const s = cyl.map((q, i) => ({ f: q.fire, i, l: q.line })).sort((a, b) => a.f - b.f); c.font = '600 14px Titillium, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-  s.forEach((q, k) => { const [x, y] = P(q.f, R), [tx, ty] = P(q.f, R + 17); c.fillStyle = color(q.l ? '--s2' : '--s1'); c.beginPath(); c.arc(x, y, 8, 0, 7); c.fill(); c.fillStyle = color('--ink'); c.fillText(q.i + 1, tx, ty); if (s.length > 1 && s.length < 9) { const nx = k + 1 < s.length ? s[k + 1].f : s[0].f + 720; const [mx, my] = P((q.f + nx) / 2, R - 22); c.fillStyle = color('--soft'); c.font = '13px Titillium, sans-serif'; c.fillText(nx - q.f + '°', mx, my); c.font = '600 14px Titillium, sans-serif'; } });
+  const s = cyl.map((q, i) => ({ f: q.fire, i, l: q.line })).sort((a, b) => a.f - b.f); c.font = '600 14px Barlow, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  s.forEach((q, k) => { const [x, y] = P(q.f, R), [tx, ty] = P(q.f, R + 17); c.fillStyle = color(q.l ? '--s2' : '--s1'); c.beginPath(); c.arc(x, y, 8, 0, 7); c.fill(); c.fillStyle = color('--ink'); c.fillText(q.i + 1, tx, ty); if (s.length > 1 && s.length < 9) { const nx = k + 1 < s.length ? s[k + 1].f : s[0].f + 720; const [mx, my] = P((q.f + nx) / 2, R - 22); c.fillStyle = color('--soft'); c.font = '13px Barlow, sans-serif'; c.fillText(nx - q.f + '°', mx, my); c.font = '600 14px Barlow, sans-serif'; } });
   if (o && o.angle != null) { const [x, y] = P(((o.angle % 720) + 720) % 720, R - 9), [x2, y2] = P(((o.angle % 720) + 720) % 720, R + 9); c.strokeStyle = color('--ink'); c.lineWidth = 2; c.beginPath(); c.moveTo(x, y); c.lineTo(x2, y2); c.stroke(); }
 }

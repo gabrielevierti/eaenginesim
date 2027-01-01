@@ -13,7 +13,7 @@ export class EngineHost {
     this.buf = [0, 1, 2, 3, 4].map(() => new Float32Array(4096)); this.w = 0; this.rd = 0;     // ring of simulated samples
     this.tTele = 0; this.tWave = 0; this.busy = 0; this.rec = null; this.quality = 0; this.div = 1; this.wantQ = -1; this.load = 0; this.cost = 0;
     this.late = [0, 1, 2, 3, 4].map(() => new Float32Array(AHEAD)); this.gains = new Float64Array(AHEAD); this.gSum = 0; this.at = 0;
-    this.lp = [0, 0, 0, 0, 0]; this.shelf = 1 - Math.exp(-2 * Math.PI * 900 / sampleRate); this.up = 43 / sampleRate; this.dn = 1.3 / sampleRate; this.peak = 1; this.best = 1; this.forget = Math.exp(-0.4 / sampleRate); this.rel = Math.exp(-5 / sampleRate); this.auto = 0; this.bright = this.body = 0; this.air = AIR;
+    this.lp = [0, 0, 0, 0, 0]; this.shelf = 1 - Math.exp(-2 * Math.PI * 900 / sampleRate); this.up = 43 / sampleRate; this.dn = 1.3 / sampleRate; this.peak = 1; this.best = 1; this.top = 0.64; this.forget = Math.exp(-0.4 / sampleRate); this.rel = Math.exp(-5 / sampleRate); this.auto = 0; this.bright = this.body = 0; this.air = AIR;
   }
   message(m) {
     if (m.t === 'load') { this.pending = m; if (!this.ready) this.apply(); }
@@ -28,7 +28,7 @@ export class EngineHost {
     const m = this.pending; this.pending = null;
     m.spec.params.cellMm = CELL[this.quality]; this.sim.sr = this.sr / this.div;
     this.sim.load(m.spec, m.keep && this.ready); if (m.live) for (const k in m.live) this.sim.set(k, m.live[k]);
-    this.ready = true; this.best = this.sim.x.es_loudest(); this.loud = this.sim.get('loud'); this.fade = 0; this.tWave = 0; this.work = m.spec.cyl.length; if (this.wantQ < 0) this.setQuality(this.fit());
+    this.ready = true; this.best = this.sim.x.es_loudest(); this.loud = this.sim.get('loud'); this.top = Math.min(0.94, 0.64 * Math.pow(Math.max(this.loud, 0.1), 0.6));      // how high the loudest moments may reach: a louder exhaust needs the room above the others this.fade = 0; this.tWave = 0; this.work = m.spec.cyl.length; if (this.wantQ < 0) this.setQuality(this.fit());
     this.post({ t: 'loaded', id: m.id, cells: this.sim.x.es_cells() });
   }
   // 0 is full quality; 1 and 2 simulate at a half and a third of the output rate with longer cells
@@ -77,7 +77,7 @@ export class EngineHost {
       this.peak = xr > this.peak ? xr : this.peak * this.rel;
       if (!(i & 15)) { this.air = AIR * Math.max(-1, Math.min(1, (0.72 - this.bright / (this.body + 1e-3)) * 5)); if (!(this.air < 1)) this.air = this.bright = this.body = 0; this.best = Math.max(this.best * this.forget, this.level); this.auto = LOUD * this.loud / Math.sqrt(this.level * this.best); }
       this.fade += (fadeTo - this.fade) * fk;
-      const want = Math.min(this.auto, 0.86 / this.peak), z = this.at, [d0, d1, d2, d3, d4] = this.late; this.gSum += want - this.gains[z]; this.gains[z] = want;
+      const want = Math.min(this.auto, this.top / this.peak), z = this.at, [d0, d1, d2, d3, d4] = this.late; this.gSum += want - this.gains[z]; this.gains[z] = want;
       d0[z] = l * round; d1[z] = r * round; d2[z] = q * round; d3[z] = m * round; d4[z] = u * round; const o = this.at = (z + 1) % AHEAD, g = this.gSum / AHEAD * this.fade;
       ex[0][i] = d0[o] * g; ex[1][i] = d1[o] * g; inn[i] = d2[o] * g; me[i] = d3[o] * g; bo[i] = d4[o] * g;
       if (R) { R[2 * i] = clip(ex[0][i] + inn[i] + me[i] + bo[i]); R[2 * i + 1] = clip(ex[1][i] + inn[i] + me[i] + bo[i]); }

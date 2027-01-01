@@ -67,7 +67,7 @@ eaes_render(e, buffer, frames, 2);               // interleaved, about -1..1
 
 ```c
 eaes_ignition(e, 1);      /* key on: the fuel pump primes */
-eaes_starter(e, 1);       /* held: the starter turns, out.rpm is about 200 to 500 */
+eaes_starter(e, 1);       /* held: the starter turns, out.rpm is about 150 to 300 */
 eaes_starter(e, 0);       /* let go. Too soon, and it does not start */
 eaes_ignition(e, 0);      /* off */
 ```
@@ -133,7 +133,7 @@ Or build it by ear on the page: Sound tab, "Engine file".
 
 **Effects.** The output carries `flame` (jumps up when unburnt fuel goes off in the exhaust), `exhaust_temp_c`, `shake_nm` and `firing_hz` for rumble and camera, `fuel_g_s`, `limiter`, `knock`.
 
-**Exhaust.** `eaes_set_exhaust(e, 0..3)`: as the factory made it, valves closed, valves open, straight pipe without catalyst. It can be changed while the engine runs. The freer the pipe, the louder and the more it crackles. In the browser it is `engine.exhaust('straight')`.
+**Exhaust.** `eaes_set_exhaust(e, 0..3)`: as the factory made it, valves closed, valves open, straight pipe (silencer gutted, no catalyst, no fuel cut on the overrun). It can be changed while the engine runs: the gas in pipes and cylinders is kept, so the revs do not jump. The freer the pipe, the louder and the more it crackles. In the browser it is `engine.exhaust('straight')`.
 
 **Electric cars.** They are in the list like the others and answer the same calls: one gear, no idle, `clutch_lock` always 1, negative torque when the foot is off the pedal. For a motor of your own set `evKw`, `evNm`, `redline`, `evPoles` and `evTeeth`. `evMesh` is the order of the second pair of gears, `evLow` the short gear of a two-speed rear axle. Road and wind come out on the intake channel: leave it out of your mix, or set `evRoad` to 0, if your game has its own. `evSound` chooses the added sound (0 none, 1 reactor, 2 choir, 3 turbine, 4 a real combustion engine described by the usual parameters, with `evRed` as its red line and `evGears` virtual gears, 5 howling gears, 6 hover, 7 warp, 8 endless climb, 9 pulse), `evHush` how well the cabin is wrapped (0 to 1: less motor and road), `evTone` its pitch, `evAmt` how much of it, `evWhine` how much of the machine, `evSeed` what makes this machine different from the others.
 
