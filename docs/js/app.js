@@ -86,27 +86,34 @@ function onAudio(m) {
   else if (m.t === 'wave') { wave = { ...m, live: true }; paneLive(); }
   else if (m.t === 'rec') { deliver(`${slug()}.wav`, wav(m.chunks, m.sr), 'audio/wav'); }
 }
-// Three ways to start: a button (one tap, the electronics do the rest), a key that is turned and held, and on a motorcycle the key first and then the starter button, held
-const startKind = () => { const c = theCar(); return c ? startOf(c) : 'button'; }, turnsKey = () => /key|bike/.test(startKind()); let pressed = false, held = false, keyT = 0;
-const wake = async () => { if (!audio.ctx) audio.post({ t: 'load', spec: specFor(), keep: false, live: controls() }); await audio.start(); audio.post({ t: 'mix', v: { ex: mix.ex, in: mix.in, me: mix.me, bo: mix.bo } }); audio.post({ t: 'quality', v: mix.q ?? -1 }); push(); };
-function keyDown() {
+// Two ways to start: a button (one tap, the electronics do the rest), or a key with its positions, Ignition, On and Start, the last one held. Cars and motorcycles have the same key
+const startKind = () => { const c = theCar(); return c ? startOf(c) : 'button'; }, turnsKey = () => /key|bike/.test(startKind()); let pressed = false, held = false, keyT = 0, acc = false;
+const wake = async () => { if (!audio.ctx) audio.post({ t: 'load', spec: specFor(), keep: false, live: controls() }); await audio.start(); audio.post({ t: 'mix', v: { ex: mix.ex, in: mix.in, me: mix.me, bo: mix.bo } }); audio.post({ t: 'quality', v: mix.q ?? -1 }); push(); }, rouse = () => wake().catch(e => console.error(e));
+// the small click of the lock at each position. It is the key, not the engine: this page only
+function detent(v = 1) { const c = audio.ctx; if (!c || c.state !== 'running') return; const n = c.sampleRate * 0.03 | 0, b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0), g = c.createGain(), q = c.createBufferSource(); for (let i = 0; i < n; i++) { const u = i / c.sampleRate; d[i] = (Math.random() * 2 - 1) * Math.exp(-u * 420) * 0.7 + Math.sin(u * 15700) * Math.exp(-u * 260) * 0.4; } g.gain.value = 0.16 * v * mix.vol; q.buffer = b; q.connect(g).connect(c.destination); q.start(); }
+// 0 off, 1 ignition, 2 on. From 2 the finger that stays turns it on to Start
+const keyAt = () => (wanted ? 2 : acc ? 1 : 0);
+function turnTo(k) { if (k === keyAt()) return; clearTimeout(timers.sleep); const was = wanted; acc = k > 0; wanted = k > 1; crankT = 0; if (was || wanted) { told = ''; push(); } detent(); say(['keyOff', 'keyAcc', 'keyOn'][k]); drawStart(); if (!wanted) later('sleep', () => { if (!wanted && audio.ctx) audio.ctx.suspend(); }, 8000); }
+function keyDown(to) {
   if (pressed) return; pressed = true; if (wanted && running) { startStop(); return; }
-  const off = !wanted; if (off) { clearTimeout(timers.sleep); wanted = true; crankT = 0; say('keyOn'); drawStart(); wake().catch(e => console.error(e)); } keyT = setTimeout(turn, off ? 420 : 0);
+  if (to === 3) { const on = wanted; turnTo(2); keyT = setTimeout(turn, on ? 0 : 260); return; }
+  const k = keyAt(); if (k < 2) { turnTo(k + 1); keyT = setTimeout(() => { if (!pressed) return; turnTo(2); keyT = setTimeout(turn, k ? 0 : 320); }, 380); } else turn();
 }
 // turned on to Start, for as long as the finger stays. The very first time the phone wants a tap before it lets a page make sound
-function turn() { if (!pressed || !wanted) return; if (audio.ctx?.state !== 'running' || !tele) { keyT = setTimeout(turn, 60); return; } held = true; crankT = performance.now(); say('cranking'); push(); drawStart(); }
-function keyUp() { if (!pressed) return; pressed = false; clearTimeout(keyT); if (held) { held = false; crankT = 0; push(); say(running ? (car && !car.neutral ? 'hintRoad' : 'hintGas') : 'keyShort'); drawStart(); } else if (wanted && audio.ctx?.state !== 'running') wake().catch(e => console.error(e)); }
+function turn() { if (!pressed || !wanted) return; if (audio.ctx?.state !== 'running' || !tele) { if (!audio.ctx) rouse(); keyT = setTimeout(turn, 60); return; } held = true; crankT = performance.now(); detent(0.7); say('cranking'); push(); drawStart(); }
+function keyUp() { if (!pressed) return; pressed = false; clearTimeout(keyT); if (held) { held = false; crankT = 0; push(); say(running ? (car && !car.neutral ? 'hintRoad' : 'hintGas') : 'keyShort'); drawStart(); } else if (acc && audio.ctx?.state !== 'running') rouse(); }
 // for whoever needs a running engine and has no finger on the key
 async function getGoing() { if (!wanted) return startStop(); if (!running && !crankT) { crankT = performance.now(); say('cranking'); push(); drawStart(); } }
 async function startStop() {
-  if (wanted) { wanted = false; auto = 0; crankT = 0; holdRpm = null; pull = null; if (car) car.to(0); push(); drawStart(); say(turnsKey() ? 'keyOff' : 'hintStart'); later('sleep', () => { if (!wanted && audio.ctx) audio.ctx.suspend(); }, 8000); return; }      // engine off: after the last echo the sound sleeps too
-  clearTimeout(timers.sleep); wanted = true; crankT = performance.now(); say('cranking'); drawStart();
+  if (wanted) { wanted = acc = false; auto = 0; crankT = 0; holdRpm = null; pull = null; if (car) car.to(0); push(); drawStart(); say(turnsKey() ? 'keyOff' : 'hintStart'); later('sleep', () => { if (!wanted && audio.ctx) audio.ctx.suspend(); }, 8000); return; }      // engine off: after the last echo the sound sleeps too
+  clearTimeout(timers.sleep); wanted = acc = true; crankT = performance.now(); say('cranking'); drawStart();
   if (!audio.ctx) audio.post({ t: 'load', spec: specFor(), keep: false, live: controls() });
   try { await audio.start(); } catch (e) { console.error(e); say('noAudio'); wanted = false; crankT = 0; drawStart(); return; }
   audio.post({ t: 'mix', v: { ex: mix.ex, in: mix.in, me: mix.me, bo: mix.bo } }); audio.post({ t: 'quality', v: mix.q ?? -1 }); push();
 }
 const say = k => { message = k; $('msg').textContent = t(k); $('msg').classList.remove('fast'); };
-const drawStart = () => { const b = $('start'), k = turnsKey(), at = !wanted ? 'off' : crankT ? 'crank' : k && !running ? 'on' : 'run'; b.classList.toggle('on', wanted); b.dataset.kind = k ? startKind() : 'button'; b.dataset.at = at; b.lastElementChild.textContent = t(!k ? (wanted ? 'stop' : 'start') : { off: 'kKey', on: 'kHold', crank: 'kStart', run: 'kOff' }[at]); b.setAttribute('aria-label', t(wanted ? 'stop' : 'start')); };
+const drawStart = () => { const b = $('start'), k = turnsKey(), at = !k ? (wanted ? 'run' : 'off') : crankT ? 'crank' : wanted ? (running ? 'run' : 'on') : acc ? 'acc' : 'off', lock = k && (at !== 'run' || held); if (!k) acc = false; b.classList.toggle('on', wanted); b.dataset.kind = k ? 'key' : 'button'; b.dataset.at = at; b.lastElementChild.textContent = t(!k ? (wanted ? 'stop' : 'start') : at === 'run' ? 'kOff' : 'kKey'); b.setAttribute('aria-label', t(wanted ? 'stop' : 'start'));
+  $('gears').classList.toggle('locked', lock); $('lock').hidden = !lock; [...$('lock').children].forEach((q, i) => press(q, i === (at === 'acc' ? 0 : at === 'on' ? 1 : at === 'crank' ? 2 : -1))); };
 
 // ---------------------------------------------------------------- dyno, in workers
 const pool = [], CORES = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)); let job = 0, dyno = null, before = null, pinned = saved.pinned || null, busyDyno = false, wasmB = null;
@@ -205,7 +212,9 @@ function tap(b, f) { let last = -1e9; b.addEventListener('pointerdown', e => { i
   tap($('launch'), launch); tap($('gUp'), () => shift(1)); tap($('gDown'), () => shift(-1)); tap($('box'), () => setBox(!road.auto)); tap($('tc'), () => { road.tc = !road.tc; save(); say(road.tc ? 'tcOn' : 'tcOff'); if (tab === 'road') build(); });
   for (const n of ['touchstart', 'touchmove']) $('dash').addEventListener(n, e => { if (e.cancelable && !e.target.closest('#start')) e.preventDefault(); }, { passive: false });      // no zoom and no scroll with two thumbs on the pedals
   for (const n of ['gesturestart', 'contextmenu', 'selectstart']) $('dash').addEventListener(n, e => e.preventDefault());
-  { const b = $('start'); b.onclick = e => { if (!turnsKey() || !e.detail) startStop(); }; b.onpointerdown = e => { if (!turnsKey() || e.button) return; b.setPointerCapture(e.pointerId); keyDown(); }; b.onpointerup = b.onpointercancel = keyUp; b.oncontextmenu = e => e.preventDefault(); }
+  { const b = $('start'), hold = (q, to) => { q.onpointerdown = e => { if (!turnsKey() || e.button) return; q.setPointerCapture(e.pointerId); keyDown(to); }; q.onpointerup = q.onpointercancel = keyUp; q.oncontextmenu = e => e.preventDefault(); }; b.onclick = e => { if (!turnsKey() || !e.detail) startStop(); }; hold(b); const [A, B, C] = $('lock').children; hold(C, 3); C.onclick = e => { if (!e.detail) getGoing(); };
+    tap(A, () => { turnTo(keyAt() === 1 ? 0 : 1); rouse(); }); tap(B, () => { turnTo(keyAt() === 2 ? 1 : 2); rouse(); }); }
+  for (const k of ['pointerup', 'touchend']) addEventListener(k, () => { if ((acc || wanted) && audio.ctx && audio.ctx.state !== 'running') rouse(); }, true);      // phones let a page make sound only when a finger is lifted
   addEventListener('keyup', e => { if (e.key === ' ') keyUp(); }); addEventListener('blur', keyUp);
   addEventListener('keydown', e => { const k = e.key.toLowerCase(); if (e.target.matches('input:not([type=range]),textarea,select') || (e.target.matches('input') && k.startsWith('arrow')) || $('dlg').open) return; if (k === 'arrowup' || k === 'w') { keyGas = true; auto = 0; e.preventDefault(); } else if (k === 'arrowdown' || k === 's' || k === 'b') { keyBrake = true; auto = 0; e.preventDefault(); } else if (e.repeat) return; else if (k === ' ' && !e.target.matches('button,summary')) { e.preventDefault(); if (turnsKey()) keyDown(); else startStop(); } else if (k === 'e') shift(1); else if (k === 'q') shift(-1); else if (k === 'n') toGear(0); else if (k >= '1' && k <= '8' && car && k <= car.ratios.length && !e.ctrlKey && !e.metaKey) toGear(+k); else if (k === 'l') launch(); else if (k === 'm') setBox(!road.auto); else if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); (e.shiftKey ? $('redo') : $('undo')).click(); } });
   addEventListener('keyup', e => { const k = e.key.toLowerCase(); if (k === 'arrowup' || k === 'w') keyGas = false; if (k === 'arrowdown' || k === 's' || k === 'b') keyBrake = false; }); addEventListener('blur', () => { keyGas = keyBrake = false; gasTo = brakeTo = 0; }); document.addEventListener('visibilitychange', () => { if (document.hidden) { keyGas = keyBrake = false; gasTo = brakeTo = 0; } });

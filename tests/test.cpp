@@ -33,7 +33,7 @@ static void cars() {
   for (int c = 0; c < eaes_car_count(); c++) {
     eaes_engine* e = eaes_create(48000, c % 3); std::vector<float> out(1024); bool fine = eaes_load_car(e, eaes_car_id(c)) == 1; eaes_state s;
     auto run = [&](float seconds) { for (int i = 0; i < seconds * 48000 / 512; i++) { eaes_render(e, out.data(), 512, 2); for (float x : out) fine = fine && std::isfinite(x) && std::fabs(x) <= 1.001f; } };
-    eaes_start(e); run(2.5f); eaes_get_state(e, &s); fine = fine && s.running;
+    eaes_start(e); run(3.5f); eaes_get_state(e, &s); fine = fine && s.running;      // old starters are slow and carburettors need a few turns
     eaes_set_throttle(e, 1); for (int k = 0; k < 60; k++) { eaes_set_rpm(e, s.idle + (s.redline - s.idle) * k / 59); run(0.02f); }
     eaes_get_state(e, &s); fine = fine && s.rpm > s.redline * 0.97f; eaes_set_quality(e, (c + 1) % 3); run(0.2f); eaes_stop(e); run(0.2f);
     if (!fine) { bad++; printf("       %s\n", eaes_car_id(c)); } eaes_destroy(e);

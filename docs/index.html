@@ -33,7 +33,7 @@
     <button id="start"><i></i><svg viewBox="0 0 40 40" aria-hidden="true"><path class="tick" d="M9.400 9.400l2.400 2.400M20 5v3.400M30.600 9.400l-2.400 2.400"/><g class="slot"><circle cx="20" cy="20" r="10.500"/><rect x="17.800" y="8" width="4.400" height="24" rx="1.800"/></g></svg><span data-t="start"></span></button>
     <div id="reads"></div>
     <div id="drive">
-      <div id="gears"><button id="gDown" data-la="gearDown">−</button><div id="strip" role="group" data-la="gearbox"></div><button id="gUp" data-la="gearUp">+</button><button id="box"></button><button id="tc">TC</button><button id="launch"></button></div>
+      <div id="gears"><div id="lock" role="group" aria-label="Key" hidden><button type="button" data-t="kAcc"></button><button type="button" data-t="kOn"></button><button type="button" data-t="kStart"></button></div><button id="gDown" data-la="gearDown">−</button><div id="strip" role="group" data-la="gearbox"></div><button id="gUp" data-la="gearUp">+</button><button id="box"></button><button id="tc">TC</button><button id="launch"></button></div>
       <p id="msg" role="status"></p>
     </div>
     <div id="brake" class="pedal" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-la="brake"><div class="fill"></div><span data-t="brake"></span></div>
