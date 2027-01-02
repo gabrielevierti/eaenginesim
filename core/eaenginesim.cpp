@@ -36,7 +36,7 @@ static const char* const P_NAMES[P_COUNT] = {
   EAES_PARAMS
 #undef X
 };
-static const float CLUNK = 2.1f, STARTER = 0.12f, CHICKA = 1.1f, WHIRR = 0.95f, TURN = 1.25f, PUMP = 0.018f;      // how loud against the loudest this engine can be
+static const float CLUNK = 2.1f, STARTER = 0.12f, CHICKA = 1.1f, WHIRR = 1.15f, TURN = 1.25f, PUMP = 0.018f;      // how loud against the loudest this engine can be
 static const float P_DEF[P_COUNT] = {
 #define X(n, d) (float)(d),
   EAES_PARAMS
@@ -593,7 +593,7 @@ void build1(float sampleRate, int keep) {
   cycW = cycAng = cycAir = cycFuel = cycEgtE = cycEgtM = cycPk = cycFr = cycKnock = cycTime = cycMis = 0;
   if (keep) { omega = oldW; theta = oldTh; turboW[0] = oldT0; turboW[1] = oldT1; curGear = oldGear; wheelV = oldV; knockRet = oldRet; rpmF = rpmA = rpmS = oldW * 9.5493f; idleInt = oldIdle; running = oldRun; }
   for (int k = 0; k < 5; k++) { static const float f[5] = {88, 196, 455, 1130, 2450}, t[5] = {0.034f, 0.021f, 0.012f, 0.006f, 0.0028f}; const float w = TAU * f[k] * dt; clS[k] = f_sinq(wrap(w)); clC[k] = f_sinq(wrap(w + PI * 0.5f)); clD[k] = f_exp(-dt / t[k]); clX[k] = clY[k] = 0; }
-  for (int k = 0; k < 3; k++) clT[k] = clA[k] = 0; for (int k = 0; k < 4; k++) stP[k] = 0; prP[0] = prP[1] = 0; stLp = stHp = stN = stLoad = prA = 0; for (int k = 0; k < 6; k++) stB[k] = Svf(); prB = Svf(); for (int k = 0; k < 5; k++) stD[k] = Svf(); for (int k = 0; k < 4; k++) stS[k] = Svf(); stQ = stV = stU = 0; stE[0] = stE[1] = stF[0] = stF[1] = 0; stillT = 0; if (!keep) stillG = 0; prF = prC = stL = stC = stJ = 0; stG = 1; if (!keep) { stK = stKT = stM = stW = stA = stT = turned = prT = 0; stOn = igOn = asleep = 0; }
+  for (int k = 0; k < 3; k++) clT[k] = clA[k] = 0; for (int k = 0; k < 4; k++) stP[k] = 0; prP[0] = prP[1] = 0; stLp = stHp = stN = stLoad = prA = 0; for (int k = 0; k < 6; k++) stB[k] = Svf(); prB = Svf(); for (int k = 0; k < 5; k++) stD[k] = Svf(); for (int k = 0; k < 4; k++) stS[k] = Svf(); stQ = stV = stU = stOv = 0; stCv = 1; stE[0] = stE[1] = stF[0] = stF[1] = 0; stillT = 0; if (!keep) stillG = 0; prF = prC = stL = stC = stJ = 0; stG = 1; if (!keep) { stK = stKT = stM = stW = stA = stT = turned = prT = 0; stOn = igOn = asleep = 0; }
   syncT = slipT = 0; syncTo = 0; shiftLen = PV(shiftMs) * 1e-3f; qKick = 1; dogT = dogA = kickT = kickL = dryN = dryE = 0; dryV[0] = dryV[1] = hcV[0] = hcV[1] = hcV[2] = Svf(); tcG = 1; tcLim = tcAct = 0; hcT = hcW = hcE = hcF = hcWas = hcLp = 0; hcN = hcGear = 0;
   // the gearbox case as a bell that is not much of a bell: what the dogs strike when they bite
   { static const float f[4] = {165, 590, 1240, 2350}, t[4] = {0.016f, 0.008f, 0.005f, 0.0028f}; for (int k = 0; k < 4; k++) { const float w = TAU * f[k] * dt; dogS[k] = f_sinq(wrap(w)); dogC[k] = f_sinq(wrap(w + PI * 0.5f)); dogD[k] = f_exp(-dt / t[k]); dogX[k] = dogY[k] = 0; } }
@@ -1116,9 +1116,14 @@ void control() {
 }
 
 float noise() { return rng.bi(); }
+#ifndef ST_DIP
+#define ST_DIP 0.27f       // how far a piston pulls the starter down
+#define ST_TOOTH 0.40f     // how much the teeth speak when they push
+#endif
 // Cranking. What one hears first is the engine, not the starter: turned over against its own compression it goes dug, dug, dug, lower and louder each time a piston has to be pushed over the top. Recordings of a Renault,
 // a VW Polo and a Yamaha show ten or more decibels between a compression and the gap after it. The gears hum behind, and two short soft strikes of the pinion mark every piston, just before the top and just after it
 // Before it the solenoid slams the pinion in, by far the loudest sound of all; when the key is let go the motor runs down by itself
+float stCv, stOv;
 float starterVoice() {
   const int kd = (int)f_clamp(PV(stKind) + 0.5f, 0, 5), want = PV(starter) > 0.5f && PV(evKw) < 0.5f, ig = PV(ignition) > 0.5f; float y = 0;
   if (ig != igOn) { igOn = ig; if (!running) { if (ig && !want) { prT = kd == 3 ? 2.8f : 2.0f; prC = 0.055f; } stK = 0.13f * PV(prime); } if (!ig) prT = prC = 0; }
@@ -1145,20 +1150,22 @@ float starterVoice() {
     const float gr = f_sinq(stP[1]), growl = r[6] * stM * (gr + 0.8f * gr * gr * gr + 0.5f * f_abs(f_sinq(wrap(2 * stP[1] + 1))) - 0.3f) * true_ * (want ? 0.35f + 0.65f * f_min(stA * 1.5f, 1) : 0.45f);
     stK *= 1 - f_min(dt * 95, 1.0f); const float kn = q * stK * 9.0f; static const float G[5] = {0.70f, 1.0f, 1.05f, 1.15f, 0.85f}, D[5] = {0.55f, 0.34f, 0.36f, 0.45f, 0.70f};
     // the two strikes of every compression
-    if (want && kd != 4 && omega < free * 1.15f) for (int i = 0; i < ncyl; i++) { float a = (float)theta - cyl[i].offs; while (a > 360) a -= 720; while (a <= -360) a += 720; const float d = omega * dt * 57.29578f, hard = 0.75f + 0.5f * rng.uni(); if (kd != 3 && a >= -26 && a - d < -26) stF[0] = hard; if (a >= (kd == 3 ? -6.0f : 9.0f) && a - d < (kd == 3 ? -6.0f : 9.0f)) stF[1] = hard; }
+    if (want && kd != 4 && omega < free * 1.15f) for (int i = 0; i < ncyl; i++) { float a = (float)theta - cyl[i].offs; while (a > 360) a -= 720; while (a <= -360) a += 720; const float d = omega * dt * 57.29578f, hard = 0.75f + 0.5f * rng.uni(); if (kd != 3 && a >= -26 && a - d < -26) stF[0] = hard; static const float V[7] = {1.0f, 0.80f, 1.14f, 0.90f, 1.20f, 0.76f, 1.06f}; if (a >= -70 && a - d < -70) stCv = V[i % 7]; if (a >= (kd == 3 ? -6.0f : 9.0f) && a - d < (kd == 3 ? -6.0f : 9.0f)) stF[1] = hard * V[i % 7]; }      // no two cylinders seal alike: that is what makes it limp a little
     for (int k = 0; k < 2; k++) { stE[k] += (stF[k] - stE[k]) * f_min(dt * (stF[k] > stE[k] ? 420.0f : 260.0f), 1.0f); stF[k] *= 1 - f_min(dt * (k ? (kd == 3 ? 46.0f : 34.0f) : 62.0f), 1.0f); }
     { static const float H[5] = {1300, 2300, 600, 1000, 1700}, Q[5] = {0.8f, 0.9f, 0.55f, 0.7f, 0.9f}, L[5] = {1.5f, 0.9f, 2.2f, 1.9f, 1.1f}; const float deep = kd == 2 ? 0.80f : kd == 3 ? 1.12f : 1.0f, rat = q * 0.62f; for (int k = 0; k < 5; k++) y += CHICKA * L[k] * stD[k].bp(rat * stE[k > 1], f_min(TAU * H[k] * deep * dt, 0.9f), Q[k]); y += CHICKA * 0.25f * rat * stE[1]; }
     if (kd != 4) {
-      const float push = want && omega < free * 1.15f ? f_clamp(stC * 1.15f, 0, 1) : 0; stU += (push - stU) * f_min(dt * (push > stU ? 70.0f : 24.0f), 1.0f); stV += (noise() * nzS * 0.9f - stV) * f_min(dt * 60, 1.0f);
+      const float push = want && omega < free * 1.15f ? f_clamp(stC * 1.15f, 0, 1) * (0.25f + 0.75f * stCv) : 0; stU += (push - stU) * f_min(dt * (push > stU ? 70.0f : 24.0f), 1.0f); stV += (noise() * nzS * 0.9f - stV) * f_min(dt * 60, 1.0f);
       // First of all the engine itself, turned over against its own compression: dug, dug, dug. Every piston that goes over the top kicks block, sump and body, and a breath of air goes through ports and filter.
       // The kick is driven into its limits, so that its partials tell about it on a small speaker too
       static const float T[6][3] = {{95, 190, 330}, {92, 184, 320}, {78, 156, 290}, {125, 250, 430}, {95, 190, 330}, {100, 200, 360}}; float kick = 0;
       for (int k = 0; k < 3; k++) kick += (k ? k > 1 ? 1.7f : 1.3f : 0.75f) * stS[k].bp(stE[1] + 0.5f * stE[0], f_min(TAU * T[kd][k] * dt, 0.9f), 0.32f);
       kick *= 3.2f; y += TURN * (kick / (1 + 0.8f * f_abs(kick)) + 2.4f * stS[3].bp(q * stU, f_min(TAU * (kd == 3 ? 640.0f : 430.0f) * dt, 0.9f), 1.1f));
       // Behind it the starter: a low hum of gears, an octave under the speed of their teeth, which swells and sinks a little with every piston. Nothing of it above 1 kHz, or it becomes a mosquito
-      stQ = wrap(stQ + 0.5f * w * r[0] * (1.06f - 0.13f * stU) * (1 + 0.16f * stV) * dt);
-      const float hum = (0.75f * f_sinq(stQ) + 0.70f * f_sinq(wrap(2 * stQ + 0.6f)) + 0.38f * f_sinq(wrap(3 * stQ + 1.3f)) + 0.16f * f_sinq(wrap(4 * stQ + 2.1f)) + 0.12f * q) * (0.85f + 0.20f * f_sinq(stP[3])) * (1 + 0.10f * f_sinq(stP[2]));
-      y += WHIRR * hum * (want ? (omega > free * 1.15f ? 0.12f : 0.28f) + 0.72f * stU : 0.30f * f_min(stW / 14, 1));
+      // The motor has to run up first, every piston pulls it down and lets it spring back, and when the engine runs away from it the free wheel lets it race for a moment
+      stOv += ((want && running && omega > free * 1.15f ? 1.0f : 0.0f) - stOv) * f_min(dt * (want ? 9.0f : 3.0f), 1.0f); const float runUp = want ? 1 - 0.55f * f_exp(-13 * stT) : 1;
+      stQ = wrap(stQ + 0.5f * w * r[0] * runUp * (1.10f - ST_DIP * f_min(stU, 1.2f) + 0.45f * stOv) * (1 + 0.12f * stV) * dt);
+      const float hum = (0.75f * f_sinq(stQ) + 0.70f * f_sinq(wrap(2 * stQ + 0.6f)) + (0.34f + ST_TOOTH * stU) * f_sinq(wrap(3 * stQ + 1.3f)) + (0.14f + ST_TOOTH * stU) * f_sinq(wrap(4 * stQ + 2.1f)) + 0.6f * ST_TOOTH * stU * f_sinq(wrap(6 * stQ + 0.9f)) + 0.10f * q) * (0.85f + 0.20f * f_sinq(stP[3])) * (1 + 0.10f * f_sinq(stP[2]));
+      y += WHIRR * hum * (want ? (omega > free * 1.15f ? 0.10f + 0.14f * stOv : 0.28f) + 0.72f * stU : (0.30f + 0.10f * stOv) * f_min(stW / 14, 1));
     }
     for (int k = 0; k < 5; k++) y += G[k] * stB[k].bp(ex * 0.05f + kn + (k < 3 ? growl : 0), f_min(TAU * f[k] * dt, 0.9f), D[k]);
     y += 0.16f * (0.05f * ex + kn) + 0.25f * growl + r[7] * 0.02f * q * stM * (0.5f + 0.5f * gr) * (0.4f + stA);
