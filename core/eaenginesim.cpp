@@ -36,7 +36,7 @@ static const char* const P_NAMES[P_COUNT] = {
   EAES_PARAMS
 #undef X
 };
-static const float CLUNK = 2.1f, STARTER = 0.80f, CHICKA = 2.1f, WHIRR = 0.62f, PUMP = 0.018f;      // how loud against the loudest this engine can be
+static const float CLUNK = 2.1f, STARTER = 0.80f, CHICKA = 0.8f, WHIRR = 0.95f, PUMP = 0.018f;      // how loud against the loudest this engine can be
 static const float P_DEF[P_COUNT] = {
 #define X(n, d) (float)(d),
   EAES_PARAMS
@@ -1104,7 +1104,7 @@ void control() {
 float noise() { return rng.bi(); }
 // The starter: chicka, chicka, chicka. In the recordings of a Renault, a VW Polo and a Yamaha nearly all the sound comes in short dry bursts, one pair for every piston that is squeezed, with ten or thirteen
 // decibels less in between. Just before the top the whole load lands on the teeth of the pinion: "chi". Just after it the gas throws the crank forward, the teeth change side and strike again: "cka", lower and longer.
-// A burst is a rush of small knocks, tooth after tooth, not a note. Under it the engine rocks on its mounts and the small motor growls, rough because the pinion never runs true.
+// A burst is a short soft rush, kept well under the song of the gears. Under it the engine rocks on its mounts and the small motor growls, rough because the pinion never runs true.
 // Before it the solenoid slams the pinion in, by far the loudest sound of all; when the key is let go the motor runs down by itself
 float starterVoice() {
   const int kd = (int)f_clamp(PV(stKind) + 0.5f, 0, 5), want = PV(starter) > 0.5f && PV(evKw) < 0.5f, ig = PV(ignition) > 0.5f; float y = 0;
@@ -1132,20 +1132,20 @@ float starterVoice() {
     const float gr = f_sinq(stP[1]), growl = r[6] * stM * (gr + 0.8f * gr * gr * gr + 0.5f * f_abs(f_sinq(wrap(2 * stP[1] + 1))) - 0.3f) * true_ * (want ? 0.35f + 0.65f * f_min(stA * 1.5f, 1) : 0.45f);
     stK *= 1 - f_min(dt * 95, 1.0f); const float kn = q * stK * 9.0f; static const float G[5] = {0.70f, 1.0f, 1.05f, 1.15f, 0.85f}, D[5] = {0.55f, 0.34f, 0.36f, 0.45f, 0.70f};
     // the two strikes of every compression
-    if (want && kd != 4) for (int i = 0; i < ncyl; i++) { float a = (float)theta - cyl[i].offs; while (a > 360) a -= 720; while (a <= -360) a += 720; const float d = omega * dt * 57.29578f, hard = 0.75f + 0.5f * rng.uni(); if (kd != 3 && a >= -26 && a - d < -26) stF[0] = hard; if (a >= (kd == 3 ? -6.0f : 9.0f) && a - d < (kd == 3 ? -6.0f : 9.0f)) stF[1] = hard; }
+    if (want && kd != 4 && omega < free * 1.15f) for (int i = 0; i < ncyl; i++) { float a = (float)theta - cyl[i].offs; while (a > 360) a -= 720; while (a <= -360) a += 720; const float d = omega * dt * 57.29578f, hard = 0.75f + 0.5f * rng.uni(); if (kd != 3 && a >= -26 && a - d < -26) stF[0] = hard; if (a >= (kd == 3 ? -6.0f : 9.0f) && a - d < (kd == 3 ? -6.0f : 9.0f)) stF[1] = hard; }
     for (int k = 0; k < 2; k++) { stE[k] += (stF[k] - stE[k]) * f_min(dt * (stF[k] > stE[k] ? 420.0f : 260.0f), 1.0f); stF[k] *= 1 - f_min(dt * (k ? (kd == 3 ? 46.0f : 34.0f) : 62.0f), 1.0f); }
-    { static const float H[5] = {3400, 5200, 1050, 1850, 3000}, Q[5] = {0.8f, 0.9f, 0.55f, 0.7f, 0.9f}, L[5] = {1.5f, 0.9f, 2.2f, 1.9f, 1.1f}; const float deep = kd == 2 ? 0.80f : kd == 3 ? 1.12f : 1.0f, rat = q * (0.30f + 1.5f * stL * stG) * true_; for (int k = 0; k < 5; k++) y += CHICKA * L[k] * stD[k].bp(rat * stE[k > 1], f_min(TAU * H[k] * deep * dt, 0.9f), Q[k]); y += CHICKA * 0.25f * rat * stE[1]; }
+    { static const float H[5] = {2300, 3600, 800, 1400, 2300}, Q[5] = {0.8f, 0.9f, 0.55f, 0.7f, 0.9f}, L[5] = {1.5f, 0.9f, 2.2f, 1.9f, 1.1f}; const float deep = kd == 2 ? 0.80f : kd == 3 ? 1.12f : 1.0f, rat = q * 0.62f; for (int k = 0; k < 5; k++) y += CHICKA * L[k] * stD[k].bp(rat * stE[k > 1], f_min(TAU * H[k] * deep * dt, 0.9f), Q[k]); y += CHICKA * 0.25f * rat * stE[1]; }
     // and the voice everybody knows, ruh, ruh, ruh: the gears sing at the speed of their teeth. Every piston that is squeezed makes them louder and drags them down by a quarter, then they climb back
     if (kd != 4) {
       const float push = want ? f_clamp(stC * 1.15f, 0, 1) : 0; stU += (push - stU) * f_min(dt * (push > stU ? 55.0f : 28.0f), 1.0f); stV += (noise() * nzS * 0.9f - stV) * f_min(dt * 60, 1.0f);      // heavier, slower; never quite steady
-      stQ = wrap(stQ + w * r[0] * (1.13f - 0.27f * stU) * (1 + 0.22f * stV) * dt); const float u = stQ * (1 / TAU), b2 = f_sinq(wrap(2 * stQ + 0.6f)), b1 = f_sinq(stQ);
-      // teeth that bite and let go: a leaning wave, rich up to its tenth partial, rough at every turn of the pinion
-      const float bite = (0.5f * b1 + 0.65f * b2 + 0.5f * f_sinq(wrap(3 * stQ + 1.3f)) + 0.9f * (1 - 2 * u) * (1 - u) * (1 + 0.5f * q)) * (0.72f + 0.38f * f_sinq(stP[3])) * (1 + 0.16f * f_sinq(stP[2])), loudness = want ? (kd == 5 ? 0.5f : 0.17f) + 0.95f * stU : 0.30f * f_min(stW / 14, 1);
+      stQ = wrap(stQ + w * r[0] * (1.13f - 0.27f * stU) * (1 + 0.09f * stV) * dt); const float b2 = f_sinq(wrap(2 * stQ + 0.6f)), b1 = f_sinq(stQ);
+      // four round partials and hardly any grit: with more of it the gears do not turn, they grind
+      const float bite = (0.62f * b1 + 0.80f * b2 + 0.42f * f_sinq(wrap(3 * stQ + 1.3f)) + 0.20f * f_sinq(wrap(4 * stQ + 2.1f)) + 0.05f * q) * (0.94f + 0.08f * f_sinq(stP[3])) * (1 + 0.10f * f_sinq(stP[2])), loudness = want ? (omega > free * 1.15f ? 0.10f : kd == 5 ? 0.5f : 0.09f) + 1.05f * stU : 0.30f * f_min(stW / 14, 1);
       static const float V[6][4] = {{400, 800, 1250, 2300}, {390, 780, 1220, 2300}, {360, 745, 1170, 2500}, {360, 990, 1500, 2070}, {400, 800, 1250, 2300}, {430, 900, 1500, 2600}}, A[4] = {1.0f, 1.0f, 0.75f, 0.45f};
       for (int k = 0; k < 4; k++) y += WHIRR * A[k] * loudness * stS[k].bp(bite, f_min(TAU * V[kd][k] * dt, 0.9f), 0.75f); y += WHIRR * 0.22f * loudness * bite;
     }
-    for (int k = 0; k < 5; k++) y += G[k] * stB[k].bp(ex * 0.25f + kn + (k < 3 ? growl : 0), f_min(TAU * f[k] * dt, 0.9f), D[k]);
-    y += 0.16f * (0.4f * ex + kn) + 0.25f * growl + r[7] * 0.10f * q * stM * (0.5f + 0.5f * gr) * (0.4f + stA);
+    for (int k = 0; k < 5; k++) y += G[k] * stB[k].bp(ex * 0.05f + kn + (k < 3 ? growl : 0), f_min(TAU * f[k] * dt, 0.9f), D[k]);
+    y += 0.16f * (0.05f * ex + kn) + 0.25f * growl + r[7] * 0.02f * q * stM * (0.5f + 0.5f * gr) * (0.4f + stA);
     y += 1.5f * stB[5].bp(stC * (want && kd != 4 ? 1.0f : 0.0f), f_min(TAU * 78 * dt, 0.9f), 0.5f);      // the engine rocks on its mounts
     y *= f_max(PV(stVol), 0) * STARTER * loudest;
   } else stA = 0;
