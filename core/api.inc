@@ -211,8 +211,8 @@ float eaes_wheel_torque(const eaes_output* o, float w, float I, float dt) {
 static void s_raw(eaes_engine* s, float* const ch[5], int n) {
   Engine& e = s->e; float* P = e.P; const int on = s->on;
   P[P_throttle] = s->throttle; P[P_ignition] = on ? 1.0f : 0.0f; P[P_load] = s->loadNm; P[P_loadJ] = s->loadJ;
-  if (on == 1 && !e.running) { P[P_starter] = 1; s->crank++; } else P[P_starter] = e.running && e.omega * 9.5493f > P[P_idle] * 0.7f ? 0.0f : P[P_starter];
-  if (e.running && on == 1 && e.omega * 9.5493f > P[P_idle] * 0.7f) s->on = 2;
+  // the starter holds on until the engine has run by itself for a fifth of a second: let go at the first explosion, a cold one would stop again
+  if (on == 1) { s->crank = e.running && e.omega * 9.5493f > P[P_idle] * 0.7f ? s->crank + n : 0; const int runs = s->crank > s->rate * 0.2f; P[P_starter] = runs ? 0.0f : 1.0f; if (runs) { s->crank = 0; s->on = 2; } }
   if (on != 1) P[P_starter] = s->held ? 1.0f : 0.0f;      // the key in the hand of the player
   if (on == 3 && e.running && e.omega * 9.5493f > P[P_idle] * 0.7f) s->on = 2; else if (on == 2 && !e.running && e.omega < 1) s->on = 3;
   const int drive = s->drive, follow = drive == 1 && on == 2; P[P_mode] = drive == 2 ? 4.0f : follow ? 3.0f : 0.0f; if (follow) P[P_holdRpm] = s->rpm;

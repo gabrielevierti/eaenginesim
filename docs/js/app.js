@@ -57,7 +57,7 @@ function applied(old, full) {
 const timers = {}; const later = (k, f, ms) => { clearTimeout(timers[k]); timers[k] = setTimeout(f, ms); };
 
 // ---------------------------------------------------------------- engine in the audio thread
-let auto = 0, tele = null, wave = null, running = false, wanted = false, gas = 0, gasTo = 0, brakeTo = 0, keyGas = false, keyBrake = false, brake = 0, car = null, link = null, pull = null, holdRpm = null, slow = 1, crankT = 0, quality = 0, load = 0, message = '';
+let auto = 0, tele = null, wave = null, running = false, wanted = false, gas = 0, gasTo = 0, brakeTo = 0, keyGas = false, keyBrake = false, brake = 0, car = null, link = null, pull = null, holdRpm = null, slow = 1, crankT = 0, aloneT = 0, quality = 0, load = 0, message = '';
 const audio = new Audio(onAudio);
 function specFor() { return { params: { ...spec.params }, cyl: spec.cyl }; }
 function controls() { return { throttle: gas, ignition: wanted ? 1 : 0, starter: crankT > 0 ? 1 : 0, mode: pull || holdRpm ? 2 : 4, clutchIn: 0, holdRpm: pull ? pull.rpm : holdRpm || 3000 }; }
@@ -174,7 +174,7 @@ function frame(now) {
   else if (!holdRpm) drive(dt * slow); else if (gas !== g0) push();
   for (const [id, v, v0] of [['pedal', gas, g0], ['brake', brake, b0]]) if (v !== v0) { const f = $(id); f.firstElementChild.style.height = v * 100 + '%'; f.style.setProperty('--v', v.toFixed(3)); f.setAttribute('aria-valuenow', Math.round(v * 100)); }
   if (held) { if (running && tele && tele.rpm > spec.params.idle * 0.75 && message !== 'keyGo') say('keyGo'); }
-  else if (crankT) { const s = now - crankT; if ((tele && running && (tele.rpm > spec.params.idle * 0.75 || spec.params.evKw > 0) && s > 500) || s > 4500) { crankT = 0; push(); say(running ? (car && !car.neutral ? 'hintRoad' : 'hintGas') : 'stalled'); if (!running) wanted = false; drawStart(); } }
+  else if (crankT) { const s = now - crankT, alone = tele && running && (tele.rpm > spec.params.idle * 0.75 || spec.params.evKw > 0); aloneT = alone ? aloneT || now : 0; if ((alone && now - aloneT > 200 && s > 500) || s > 4500) { crankT = 0; push(); say(running ? (car && !car.neutral ? 'hintRoad' : 'hintGas') : 'stalled'); if (!running) wanted = false; drawStart(); } }
   const rpm = tele && audio.ctx ? tele.rpm : 0; needle += (rpm - needle) * Math.min(1, dt * 24);
   if (now - reads > 110) { reads = now; readouts(); }
   if (document.visibilityState === 'visible' && $('panel').clientWidth) dials.draw(panel(needle < 15 ? 0 : needle));

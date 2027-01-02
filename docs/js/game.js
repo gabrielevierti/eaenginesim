@@ -69,7 +69,8 @@ export class Engine {
   #receive(m) {
     if (m.t === 'ready') this.#names = m.names;
     if (m.t !== 'tele' || !this.#names) return; const o = fromEngine(k => m.T[this.#names.indexOf(k)], this.#drive === 2 ? this.#link : { ratio: 0, efficiency: 1 }, this.#spec.params.inertia, this.#spec.cyl.length, this.#out); o.cpu = m.load;
-    if (this.#cranking && o.running && o.rpm > this.idle * 0.7) { this.#cranking = 0; this.#post({ t: 'set', v: { starter: 0 } }); this.#mode(); }
+    if (this.#cranking && (this.#cranking = o.running && o.rpm > this.idle * 0.7 ? this.#cranking + 1 : 1) > 12) {      // it has run by itself for a fifth of a second
+      this.#cranking = 0; this.#post({ t: 'set', v: { starter: 0 } }); this.#mode(); }
   }
   #mode() { if (this.#drive === 2) this.#post({ t: 'set', v: { mode: 4 } }); else if (this.#on && !this.#cranking) this.#post({ t: 'set', v: this.#drive ? { mode: 3, holdRpm: this.#rpm } : { mode: 0 } }); }
   // another car, a .eaengine text or a spec; keeps running
