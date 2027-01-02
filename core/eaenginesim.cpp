@@ -36,7 +36,7 @@ static const char* const P_NAMES[P_COUNT] = {
   EAES_PARAMS
 #undef X
 };
-static const float CLUNK = 2.1f, STARTER = 1.05f, CHICKA = 1.2f, WHIRR = 0.95f, PUMP = 0.018f;      // how loud against the loudest this engine can be
+static const float CLUNK = 2.1f, STARTER = 0.12f, CHICKA = 1.1f, WHIRR = 0.95f, TURN = 1.25f, PUMP = 0.018f;      // how loud against the loudest this engine can be
 static const float P_DEF[P_COUNT] = {
 #define X(n, d) (float)(d),
   EAES_PARAMS
@@ -1102,16 +1102,15 @@ void control() {
 }
 
 float noise() { return rng.bi(); }
-// The starter: chicka, chicka, chicka. In the recordings of a Renault, a VW Polo and a Yamaha nearly all the sound comes in short dry bursts, one pair for every piston that is squeezed, with ten or thirteen
-// decibels less in between. Just before the top the whole load lands on the teeth of the pinion: "chi". Just after it the gas throws the crank forward, the teeth change side and strike again: "cka", lower and longer.
-// A burst is a short soft rush, kept well under the song of the gears. Under it the engine rocks on its mounts and the small motor growls, rough because the pinion never runs true.
+// Cranking. What one hears first is the engine, not the starter: turned over against its own compression it goes dug, dug, dug, lower and louder each time a piston has to be pushed over the top. Recordings of a Renault,
+// a VW Polo and a Yamaha show ten or more decibels between a compression and the gap after it. The gears hum behind, and two short soft strikes of the pinion mark every piston, just before the top and just after it
 // Before it the solenoid slams the pinion in, by far the loudest sound of all; when the key is let go the motor runs down by itself
 float starterVoice() {
   const int kd = (int)f_clamp(PV(stKind) + 0.5f, 0, 5), want = PV(starter) > 0.5f && PV(evKw) < 0.5f, ig = PV(ignition) > 0.5f; float y = 0;
   if (ig != igOn) { igOn = ig; if (!running) { if (ig && !want) { prT = kd == 3 ? 2.8f : 2.0f; prC = 0.055f; } stK = 0.13f * PV(prime); } if (!ig) prT = prC = 0; }
   if (prC > 0 && (prC -= dt) <= 0) stK = 0.08f * PV(prime);      // the relay of the pump, a moment after the main one
   if (want != stOn) { stOn = want; stT = 0; stKT = want ? (kd == 3 ? 0.002f : 0.006f) : kd == 2 ? 0.16f : 0.07f; }
-  if (stKT > 0 && (stKT -= dt) <= 0 && kd && kd != 4) { static const float A[6] = {0, 1.75f, 2.1f, 0.8f, 0, 1.1f}; stK = A[kd] * PV(stVol) * (stOn ? 1.0f : 0.16f); clT[2] = dt; clA[2] = -0.55f * stK; }
+  if (stKT > 0 && (stKT -= dt) <= 0 && kd && kd != 4) { static const float A[6] = {0, 1.9f, 2.2f, 1.0f, 0, 1.3f}; stK = A[kd] * PV(stVol) * (stOn ? 1.0f : 0.16f); clT[2] = dt; clA[2] = -0.55f * stK; }
   if (want) { stT += dt; prT = 0; }
   const float free = kd == 2 ? 24.0f : kd == 3 ? 42.0f : kd == 5 ? 46.0f : kd == 4 ? 55.0f : 29.0f;
   if (want || stW > 0.4f || stK > 1e-4f || stM > 0.01f) {
@@ -1134,20 +1133,22 @@ float starterVoice() {
     // the two strikes of every compression
     if (want && kd != 4 && omega < free * 1.15f) for (int i = 0; i < ncyl; i++) { float a = (float)theta - cyl[i].offs; while (a > 360) a -= 720; while (a <= -360) a += 720; const float d = omega * dt * 57.29578f, hard = 0.75f + 0.5f * rng.uni(); if (kd != 3 && a >= -26 && a - d < -26) stF[0] = hard; if (a >= (kd == 3 ? -6.0f : 9.0f) && a - d < (kd == 3 ? -6.0f : 9.0f)) stF[1] = hard; }
     for (int k = 0; k < 2; k++) { stE[k] += (stF[k] - stE[k]) * f_min(dt * (stF[k] > stE[k] ? 420.0f : 260.0f), 1.0f); stF[k] *= 1 - f_min(dt * (k ? (kd == 3 ? 46.0f : 34.0f) : 62.0f), 1.0f); }
-    { static const float H[5] = {2300, 3600, 800, 1400, 2300}, Q[5] = {0.8f, 0.9f, 0.55f, 0.7f, 0.9f}, L[5] = {1.5f, 0.9f, 2.2f, 1.9f, 1.1f}; const float deep = kd == 2 ? 0.80f : kd == 3 ? 1.12f : 1.0f, rat = q * 0.62f; for (int k = 0; k < 5; k++) y += CHICKA * L[k] * stD[k].bp(rat * stE[k > 1], f_min(TAU * H[k] * deep * dt, 0.9f), Q[k]); y += CHICKA * 0.25f * rat * stE[1]; }
-    // and the voice everybody knows, ruh, ruh, ruh: the gears sing at the speed of their teeth. Every piston that is squeezed makes them louder and drags them down by a quarter, then they climb back
+    { static const float H[5] = {1300, 2300, 600, 1000, 1700}, Q[5] = {0.8f, 0.9f, 0.55f, 0.7f, 0.9f}, L[5] = {1.5f, 0.9f, 2.2f, 1.9f, 1.1f}; const float deep = kd == 2 ? 0.80f : kd == 3 ? 1.12f : 1.0f, rat = q * 0.62f; for (int k = 0; k < 5; k++) y += CHICKA * L[k] * stD[k].bp(rat * stE[k > 1], f_min(TAU * H[k] * deep * dt, 0.9f), Q[k]); y += CHICKA * 0.25f * rat * stE[1]; }
     if (kd != 4) {
-      const float push = want ? f_clamp(stC * 1.15f, 0, 1) : 0; stU += (push - stU) * f_min(dt * (push > stU ? 150.0f : 34.0f), 1.0f); stV += (noise() * nzS * 0.9f - stV) * f_min(dt * 60, 1.0f);      // heavier, slower; never quite steady
-      stQ = wrap(stQ + w * r[0] * (1.13f - 0.27f * stU) * (1 + 0.09f * stV) * dt); const float b2 = f_sinq(wrap(2 * stQ + 0.6f)), b1 = f_sinq(stQ);
-      // The harder a piston pushes back, the harder the teeth bite: the wave is driven into its own limits, so it gets edges and a metallic ring under load and is round again between two compressions.
-      // Edges made of partials, not of noise: with noise the gears do not turn, they grind
-      const float raw = (0.75f * b1 + 0.80f * b2 + 0.45f * f_sinq(wrap(3 * stQ + 1.3f)) + 0.25f * f_sinq(wrap(4 * stQ + 2.1f)) + 0.04f * q) * (0.90f + 0.13f * f_sinq(stP[3])) * (1 + 0.10f * f_sinq(stP[2])), dr = raw * (1.2f + 5.5f * stU) + 0.35f * stU, bite = 1.25f * dr / (1 + f_abs(dr)), loudness = want ? (omega > free * 1.15f ? 0.10f : kd == 5 ? 0.5f : 0.09f) + 1.05f * stU : 0.30f * f_min(stW / 14, 1);
-      static const float V[6][4] = {{400, 850, 1700, 3100}, {390, 830, 1700, 3200}, {360, 745, 1400, 2800}, {360, 990, 2000, 3200}, {400, 800, 1700, 3000}, {430, 900, 1900, 3300}}, A[4] = {0.70f, 1.15f, 2.7f, 3.9f};
-      for (int k = 0; k < 4; k++) y += WHIRR * A[k] * loudness * stS[k].bp(bite, f_min(TAU * V[kd][k] * dt, 0.9f), 0.75f); y += WHIRR * 0.40f * loudness * bite;
+      const float push = want && omega < free * 1.15f ? f_clamp(stC * 1.15f, 0, 1) : 0; stU += (push - stU) * f_min(dt * (push > stU ? 70.0f : 24.0f), 1.0f); stV += (noise() * nzS * 0.9f - stV) * f_min(dt * 60, 1.0f);
+      // First of all the engine itself, turned over against its own compression: dug, dug, dug. Every piston that goes over the top kicks block, sump and body, and a breath of air goes through ports and filter.
+      // The kick is driven into its limits, so that its partials tell about it on a small speaker too
+      static const float T[6][3] = {{95, 190, 330}, {92, 184, 320}, {78, 156, 290}, {125, 250, 430}, {95, 190, 330}, {100, 200, 360}}; float kick = 0;
+      for (int k = 0; k < 3; k++) kick += (k ? k > 1 ? 1.7f : 1.3f : 0.75f) * stS[k].bp(stE[1] + 0.5f * stE[0], f_min(TAU * T[kd][k] * dt, 0.9f), 0.32f);
+      kick *= 3.2f; y += TURN * (kick / (1 + 0.8f * f_abs(kick)) + 2.4f * stS[3].bp(q * stU, f_min(TAU * (kd == 3 ? 640.0f : 430.0f) * dt, 0.9f), 1.1f));
+      // Behind it the starter: a low hum of gears, an octave under the speed of their teeth, which swells and sinks a little with every piston. Nothing of it above 1 kHz, or it becomes a mosquito
+      stQ = wrap(stQ + 0.5f * w * r[0] * (1.06f - 0.13f * stU) * (1 + 0.16f * stV) * dt);
+      const float hum = (0.75f * f_sinq(stQ) + 0.70f * f_sinq(wrap(2 * stQ + 0.6f)) + 0.38f * f_sinq(wrap(3 * stQ + 1.3f)) + 0.16f * f_sinq(wrap(4 * stQ + 2.1f)) + 0.12f * q) * (0.85f + 0.20f * f_sinq(stP[3])) * (1 + 0.10f * f_sinq(stP[2]));
+      y += WHIRR * hum * (want ? (omega > free * 1.15f ? 0.12f : 0.28f) + 0.72f * stU : 0.30f * f_min(stW / 14, 1));
     }
     for (int k = 0; k < 5; k++) y += G[k] * stB[k].bp(ex * 0.05f + kn + (k < 3 ? growl : 0), f_min(TAU * f[k] * dt, 0.9f), D[k]);
     y += 0.16f * (0.05f * ex + kn) + 0.25f * growl + r[7] * 0.02f * q * stM * (0.5f + 0.5f * gr) * (0.4f + stA);
-    y += 8.0f * stB[5].bp(stC * (want && kd != 4 ? 1.0f : 0.0f), f_min(TAU * 92 * dt, 0.9f), 0.7f);      // the engine rocks on its mounts
+    y += 1.5f * stB[5].bp(stC * (want && kd != 4 ? 1.0f : 0.0f), f_min(TAU * 92 * dt, 0.9f), 0.7f);      // the engine rocks on its mounts
     y *= f_max(PV(stVol), 0) * STARTER * loudest;
   } else stA = 0;
   // the fuel pump fills the pipe when the key goes on: it spins up, sinks as the pressure comes, and after two or three seconds its relay lets go. A hum inside a tank of plastic, more rush than tone
