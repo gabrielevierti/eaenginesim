@@ -9,15 +9,20 @@
 // Launch control: standing still, brake and full gas together. The engine waits at the right speed, the brake goes, the car goes.
 import { stepWheels } from './loop.js';
 
+// What the electronics of a bike can do, from 0, off, to 3, the most. lift: keeps the front wheel down. slide: traction control. engine: how much of the engine braking is taken away.
+// map: 1 everything, 2 softer, 3 rain. hole: 'front', 'both' or '' - what of the suspension can be latched down before a start; low: the back can be lowered again on the move
+export const BIKE_AIDS = { lift: 2, slide: 2, engine: 1, map: 1, pit: false, hole: '', low: false }, PIT = 60;
+const MAPS = [[1, 1], [1, 1], [0.86, 1.25], [0.62, 1.5]];
+
 export const GRIP = { asphalt: 1.1, concrete: 1.05, wet: 0.72, gravel: 0.58, grass: 0.42, snow: 0.22 }, ROLL = { asphalt: 0.012, concrete: 0.013, wet: 0.014, gravel: 0.03, grass: 0.06, snow: 0.035 };
 const g = 9.81, RPM = 9.5493, clamp = (x, a, b) => Math.min(b, Math.max(a, x)), mix = (a, b, t) => a + (b - a) * t;
 
 export class Car {
   constructor(o = {}) {
     // cla: downforce area in m2; front: share of the weight on the front wheels; tall: height of the weight / wheelbase; grip: of the tyres, 1 = a good road tyre
-    Object.assign(this, { mass: 1400, cda: 0.62, cla: 0.4, wheelR: 0.32, wheelJ: 2.6, bike: false, drive: 'rwd', front: 0.52, tall: 0.2, grip: 1, ratios: [14, 9, 6.6, 5.1, 4.1, 3.4], idle: 800, redline: 7000, powerAt: 0, torque: 0, diesel: false, automatic: true, traction: true, launch: true, launchAt: 0, forced: false, neutral: false, box: 'dct', shiftTime: 0.15, downTime: 0 }, o); this.tq = this.from = 0;
+    Object.assign(this, { mass: 1400, cda: 0.62, cla: 0.4, wheelR: 0.32, wheelJ: 2.6, bike: false, drive: 'rwd', front: 0.52, tall: 0.2, grip: 1, ratios: [14, 9, 6.6, 5.1, 4.1, 3.4], idle: 800, redline: 7000, powerAt: 0, torque: 0, diesel: false, automatic: true, traction: true, launch: true, launchAt: 0, lift: 2, slide: 2, engine: 1, map: 1, pit: false, hole: '', low: false, forced: false, neutral: false, box: 'dct', shiftTime: 0.15, downTime: 0 }, o); this.tq = this.from = 0;
     this.speed = this.wheel = this.slip = this.push = 0; this.load = 1; this.gear = 0; this.wait = 0; this.distance = 0; this.air = {}; this.pull = 0; this.mood = 0; this.held = 0; this.high = 0; this.cap = 1; this.cut = this.ease = this.soft = this.slow = 0; this.room = 1; this.share = 0.6; this.hold = 0; this.most = 0; this.trust = 1;
-    this.flow = 0; this.foot = 0; this.wave = 0; this.start = 0; this.clutch = 0; this.limit = 0; this.bite = 1; this.timer = null; this.closed = 0; this.still = this.pressed = false; this.want = 0; this.asked = 0; this.hand = 0;      // start: 1 waiting on the launch control, 2 leaving; timer: seconds and metres since the last standing start
+    this.flow = 0; this.foot = 0; this.wave = 0; this.start = 0; this.clutch = 0; this.limit = 0; this.bite = 1; this.timer = null; this.closed = 0; this.still = this.pressed = false; this.want = 0; this.asked = 0; this.hand = 0; this.nose = this.rise = this.thump = 0; this.fork = this.tail = 0.3; this.latched = this.squat = false;      // start: 1 waiting on the launch control, 2 leaving; timer: seconds and metres since the last standing start
   }
   // The paddles, in automatic too: the gearbox does as told and goes back to choosing by itself a few seconds after the last touch.
   // They always answer. A lower gear that would over-rev the engine waits until the car is slow enough. Neutral comes before first: down()
@@ -27,16 +32,26 @@ export class Car {
   to(k) { if (!k) { this.neutral = true; this.gear = this.want = this.hand = 0; this.start = this.clutch = this.limit = 0; } else { if (this.neutral) this.#engage(); if (!this.cvt) this.#ask(k - (this.want || this.gear)); } }
   #engage() { this.neutral = false; this.want = 0; this.wait = 0.25; this.gear = 1; if (!this.cvt) while (this.gear < this.ratios.length && this.speed / this.wheelR * this.ratios[this.gear - 1] * RPM > this.redline * 0.7) this.gear++; }
   #ask(d) { if (this.cvt || !d) return; if (this.start) this.start = this.clutch = this.limit = 0; this.want = clamp((this.want || this.gear) + d, 1, this.ratios.length); this.asked = 1.6; this.hand = 6; }
+  // MotoGP, 2018 to 2026: before a start the fork and the back are pressed down and latched there. A lower weight lifts the front wheel later, and more of the engine reaches the road.
+  // The front one lets go at the first hard braking and cannot be used again until the next start. The back one can be lowered again out of every corner, if the bike has it.
+  ride() { if (!this.bike || !(this.hole || this.low)) return false; if (this.speed < 1) { const on = !(this.latched || this.squat); this.latched = on && !!this.hole; this.squat = on && (this.hole === 'both' || this.low); } else if (this.low) this.squat = !this.squat; else return false; return true; }
+  // The bike as a body: how high the front wheel is, and where the two suspensions stand
+  #body(dt, lift, brake) {
+    const W = this.mass * g, n = 6, h = dt / n; this.thump = 0;
+    for (let i = 0; i < n; i++) { const a = 7.3 * (Math.max(this.push, 0) / Math.max(lift * 1.064, 1) - (1 - 0.82 * this.nose)) - 2.2 * this.rise; this.rise += a * h; this.nose += this.rise * h; if (this.nose <= 0) { if (this.rise < -0.9) this.thump = Math.min(1, -this.rise / 3); this.nose = 0; this.rise = Math.max(0, this.rise); } }
+    if (this.nose > 1.1) { this.nose = 1.1; this.rise = Math.min(0, this.rise); } if (brake > 0.25 && this.speed > 5) this.latched = this.squat = false;
+    const G = this.pull / g, f = this.latched ? 0.92 : this.nose > 0.02 ? 0.04 : clamp(0.3 - 0.26 * G, 0.04, 0.95), r = this.squat ? 0.95 : clamp(0.3 + 0.24 * G, 0.02, 0.8), k = Math.min(1, dt * 9); this.fork += (f - this.fork) * k; this.tail += (r - this.tail) * k;
+  }
   // out: what the engine gives. Tyres are stiff, so the step is cut in small pieces.
   step(dt, out, { throttle = 0, brake = 0, wind = 0, surface = 'asphalt', airTemperature = 20, airPressure = 1.013 } = {}) {
     if (!(dt > 0)) return;
-    const W = this.mass * g, rho = airPressure * 1e5 / (287 * (airTemperature + 273.15)), v = this.speed + wind, q = 0.5 * rho * v * Math.abs(v), mu = GRIP[surface] * this.grip, n = Math.max(16, Math.ceil(dt * 2400)), h = dt / n, v0 = this.speed;
+    const W = this.mass * g, rho = airPressure * 1e5 / (287 * (airTemperature + 273.15)), v = this.speed + wind, q = 0.5 * rho * v * Math.abs(v), mu = GRIP[surface] * this.grip * (this.bike ? 1.15 : 1), n = Math.max(16, Math.ceil(dt * 2400)), h = dt / n, v0 = this.speed;
     this.air = { airSpeed: v, surface, airTemperature, airPressure }; this.load = 1 + q * this.cla / W;                                    // downforce presses the tyres down...
-    const front = clamp(this.front - this.tall * this.pull / g, this.bike ? 0.02 : 0.1, this.bike ? 0.98 : 0.9); this.share = this.drive === 'awd' ? 1 : this.drive === 'fwd' ? front : 1 - front;      // pulling away, the weight moves to the back
-    // a bike pulls no harder than what lifts its front wheel: from there on it is wheelie control, the same cut as traction control
+    const tall = this.bike ? this.tall * (1 - (this.latched ? 0.06 : 0) - (this.squat ? 0.1 : 0)) : this.tall, front = clamp(this.front - tall * this.pull / g, this.bike ? 0.02 : 0.1, this.bike ? 0.98 : 0.9); this.share = this.drive === 'awd' ? 1 : this.drive === 'fwd' ? front : 1 - front;      // pulling away, the weight moves to the back
+    // a bike that pulls harder than this lifts its front wheel. What happens then is a matter of wheelie control, or of the right hand of who rides it: see #grip
     // Burnout: traction control off, standing still, brake and gas together. The front brakes hold the car, the driven wheels are left free to spin
     this.burn = !this.traction && this.drive === 'rwd' && !this.bike && this.gear === 1 && brake > 0.5 && throttle > (this.burn ? 0.2 : 0.7) && this.speed < 3; if (this.burn && this.start) this.start = this.clutch = this.limit = 0;
-    const lift = this.bike ? 0.94 * W * this.load * this.front / this.tall : Infinity, hold = Math.min(mu * W * this.load * this.share, lift * 1.07), roll = ROLL[surface] * W * this.load, free = (this.burn ? 1.6 : brake) * mu * W * this.load * (1 - this.share), R = this.wheelR, bt = (this.burn ? 0 : brake) * mu * W * this.share * R * 0.92, safe = 0.7 + 0.1 * this.speed;
+    const lift = this.bike ? 0.94 * W * this.load * this.front / tall : Infinity, hold = mu * W * this.load * (this.nose > 0.01 ? 1 : this.share), roll = ROLL[surface] * W * this.load, free = (this.burn ? 1.6 : brake) * mu * W * this.load * (1 - this.share), R = this.wheelR, bt = (this.burn ? 0 : brake) * mu * W * this.share * R * 0.92, safe = 0.7 + 0.1 * this.speed;
     for (let i = 0; i < n; i++) {
       this.slip = this.wheel * R - this.speed; this.push = hold * Math.sin(1.45 * Math.atan(1.6 * this.slip / (Math.abs(this.speed) * (this.bike ? 0.055 : 0.08) + 0.6))); const w0 = this.wheel;
       this.wheel = stepWheels(out, this.wheel, -this.push * R - bt * Math.sign(this.wheel) * (this.slip < -safe ? clamp(2 + this.slip / safe, 0.05, 1) : 1), this.wheelJ, h); if (brake > 0 && w0 > 0 && this.wheel < 0) this.wheel = 0;
@@ -45,21 +60,19 @@ export class Car {
     if (this.start === 1) this.speed = this.wheel = this.slip = this.push = 0;                                   // held by its own brakes
     this.pull += ((this.speed - v0) / dt - this.pull) * Math.min(1, dt * 7); this.distance += this.speed * dt; this.wait = Math.max(0, this.wait - dt);
     this.still = brake > 0.1 && this.speed < 0.6 && !this.burn;                                                              // foot on the brake and not moving: the clutch is down, or the engine would stall against the brakes
-    this.hold = Math.min(hold, lift); this.mu = mu; if (this.neutral) this.gear = 0; else if (!this.gear) this.gear = 1; this.#grip(dt, out); this.#drag(dt); if (this.neutral) this.cap = 1; else if (!this.#converter(dt, out, throttle, brake) && !this.#launch(dt, out, throttle, brake) && !this.#paddles(dt, throttle, brake) && out.running) this.#shift(dt, out, throttle, brake); this.#watch(dt, throttle);
+    if (this.bike) this.#body(dt, lift, brake); this.hold = this.bike ? hold : Math.min(hold, lift); this.up0 = lift; this.mu = mu; if (this.neutral) this.gear = 0; else if (!this.gear) this.gear = 1; this.#grip(dt, out); this.#drag(dt); if (this.neutral) this.cap = 1; else if (!this.#converter(dt, out, throttle, brake) && !this.#launch(dt, out, throttle, brake) && !this.#paddles(dt, throttle, brake) && out.running) this.#shift(dt, out, throttle, brake); this.#watch(dt, throttle);
   }
   // Traction control. It knows how much torque the road can take right now and looks for the throttle that gives just that, by comparing it with what the
   // engine is really giving: so the push stays steady, there is nothing to correct and nothing to hear. Skipping explosions is quicker but it is felt,
   // so it is kept for when the tyres have already run away: ice, a kerb, a violent change of gear.
   #grip(dt, out) {
     const best = 0.55 + 0.085 * this.speed, over = (this.slip - best) / best, i = this.gear > 0 ? (this.cvt ? this.pulley || this.ratios[0] : this.ratios[this.gear - 1]) : 0; this.most = Math.max(this.most * (1 - dt * 0.01), out.torque || 0, this.torque * 0.8);
-    this.tq = this.bike && this.traction && i && this.start !== 1 ? this.tq : 0; if (!this.traction || !i || this.start === 1) { this.cap = this.room = 1; this.cut = this.soft = 0; return; }
+    this.tq = this.bike && i && this.start !== 1 ? this.tq : 0; if (this.bike && i && this.start !== 1 && !this.volts) return this.#electronics(dt, out, over, i); if (!this.traction || !i || this.start === 1) { this.cap = this.room = 1; this.cut = this.soft = 0; return; }
     const road = (this.hold * this.wheelR + clamp(this.pull, 0, 20) / this.wheelR * (this.wheelJ + (out.engineInertia || 0))) / (0.92 * i), share = road / Math.max(this.most, 1), shut = out.clutchLock > 0.5, rpm = Math.max(out.rpm || 0, 1);
     if (this.volts) {                                 // an electric motor gives exactly what it is asked for: work the pedal out, there is nothing to look for
       const give = Math.min(this.volts.nm, this.volts.kw * 1000 / Math.max(rpm / RPM, 1)), want = road * (0.97 - 0.12 * clamp(over, -0.5, 2)); this.even = mix(this.even || want, want, Math.min(1, dt * 14));
       this.cap = this.room = clamp(Math.pow(this.even / give, 0.8), 0.05, 1); this.cut = 0; this.soft = 0; return;
     }
-    // A bike leaves the job to its engine: here only how much the tyre can take, or how much keeps the front wheel down. The engine does the rest within a few turns of the crank
-    if (this.bike) { const more = clamp(over - 0.35, 0, 1.5), want = road * 0.95 * (1 - 0.5 * more); this.tq = this.tq > 0 ? mix(this.tq, want, Math.min(1, dt * (want < this.tq ? 30 : 12))) : want; this.cap = this.room = this.gas = 1; this.soft = 0; this.cut += (clamp((over - 1.6) * 0.5, 0, 0.6) - this.cut) * Math.min(1, dt * 20); return; }
     const guess = Math.sqrt(share * clamp(rpm / this.redline, 0.12, 1)) * 1.25;                                                  // a first idea, good for any engine; trust corrects it for this one
     this.road = road; this.pullTq = mix(this.pullTq || 0, out.torque || 0, Math.min(1, dt * 12));
     if (this.met === 1) { this.met = 2; this.trust = clamp(Math.max(this.gas, this.keep * 0.8) * clamp(Math.pow(road / Math.max(this.pullTq, road * 0.1), 0.6), 0.5, 2.2) / guess, 0.3, 3); }      // the launch is over: go on from the gas there is
@@ -71,6 +84,16 @@ export class Car {
     // changing up, the flywheel comes down all at once on tyres that are already at their limit: the clutch lets it through a little at a time
     this.slow = shut || out.shifting ? 0 : this.slow + dt; this.soft = !shut && !this.start && !this.flow && this.gear > 1 && share < 1.1 && this.pressed ? clamp((1.15 - this.hold * this.wheelR * (0.9 + (this.bike ? 4 : 2.4) * this.slow) / Math.max(this.most * (this.forced ? 3.2 : 2) * i * 0.92, 1)) / 1.2, 0, 0.85) : Math.max(0, this.soft - dt * 6);
     const want = shut || !this.start ? clamp((over - 0.7) * 0.5, 0, 0.75) : 0; this.cut += (want - this.cut) * Math.min(1, dt * (want > this.cut ? 40 : 14));
+  }
+  // A bike leaves the job to its engine: here only how much torque it may give. The engine does the rest within a few turns of the crank.
+  // Three things can ask for less: the tyre (traction control), the front wheel (wheelie control), and the map the rider has chosen. Without wheelie control it is the rider who shuts the gas when the front gets too high.
+  #electronics(dt, out, over, i) {
+    const m = (this.wheelJ + (out.engineInertia || 0)) * clamp(this.pull, 0, 20) / this.wheelR, to = F => (F * this.wheelR + m) / (0.92 * i), best = Math.max(this.most, 1); let want = best * 3;
+    const S = this.traction ? this.slide || 2 : 0, L = this.lift; this.working = '';
+    if (S) { const more = clamp(over - [0, 0.9, 0.35, 0][S], 0, 1.5), t = to(this.hold) * [0, 1.02, 0.95, 0.86][S] * (1 - 0.5 * more); if (t < want) { want = t; this.working = 'slide'; } } else want = Math.min(want, to(this.hold) * 1.7);
+    const top = [0.2, 0.12, 0.045, 0.01][L], room = (this.nose + 0.22 * this.rise - top) / [0.26, 0.16, 0.12, 0.1][L], t = to(this.up0) * ([1.2, 1.06, 0.99, 0.92][L] - clamp(room, 0, 1.1)); if (t < want) { want = t; this.working = L ? 'lift' : 'hand'; }
+    if (this.map > 1) want = Math.min(want, best * MAPS[this.map][0]); if (want > best * 0.98) this.working = '';
+    this.tq = this.tq > 0 ? mix(this.tq, Math.max(want, best * 0.04), Math.min(1, dt * (want < this.tq ? 30 : 12))) : want; this.cap = this.room = this.gas = 1; this.soft = 0; this.cut += ((S ? clamp((over - 1.6) * 0.5, 0, 0.6) : 0) - this.cut) * Math.min(1, dt * 20);
   }
   // Engine braking control, on bikes. Braking hard leaves almost no weight on the back wheel, and the engine alone would drag it to a skid: a little gas keeps it turning with the road.
   #drag(dt) { const most = 0.25 + 0.025 * this.speed, over = clamp((-this.slip - most) / most, -1, 2); this.ease = this.bike && this.traction && this.gear > 0 && !this.start && this.speed > 5 ? clamp(this.ease + over * dt * (over > 0 ? 6 : 2.5), 0, 0.5) : 0; }
@@ -88,7 +111,7 @@ export class Car {
   #launch(dt, out, throttle, brake) {
     // No traction control, first gear, standing still, foot to the floor: nobody feeds the clutch in gently. The revs go up, then it is dropped, and the tyres decide
     if (this.speed > 4 || throttle < 0.3) this.spent = false;
-    if (!this.traction && !this.start && !this.burn && !this.cvt && this.box !== 'auto' && this.box !== 'ev' && this.gear === 1 && out.running && brake < 0.1) {
+    if (!this.traction && !this.bike && !this.start && !this.burn && !this.cvt && this.box !== 'auto' && this.box !== 'ev' && this.gear === 1 && out.running && brake < 0.1) {
       if (!this.drop && !this.spent && throttle > 0.8 && this.speed < 1) this.drop = true;
       if (this.drop) { if (out.rpm > this.redline * 0.62 || throttle < 0.5) { this.drop = false; this.spent = true; this.clutch = 0; } else this.clutch = 1; return true; }
     } else this.drop = false;
@@ -101,7 +124,7 @@ export class Car {
     if (this.start === 1) {
       this.clutch = 1; if (throttle < 0.4) { this.start = 0; this.clutch = this.limit = 0; return false; }
       if (hand) { this.wave += dt; const to = at * (1 + 0.035 * Math.sin(this.wave * 6.3) + 0.02 * Math.sin(this.wave * 15.1)), e = (to - out.rpm) / at; this.#foot(dt, out.rpm, at, e, 0.8); }
-      if (brake < 0.15) { if (this.bike && this.traction) { this.start = 0; this.clutch = this.limit = 0; this.from = at; this.#zero(); return false; } this.start = 2; this.keep = 0.5; this.met = 0; this.rush = 0; this.#zero(); } else return true;
+      if (brake < 0.15) { if (this.bike) { this.start = 0; this.clutch = this.limit = 0; this.from = at; this.#zero(); return false; } this.start = 2; this.keep = 0.5; this.met = 0; this.rush = 0; this.#zero(); } else return true;
     }
     // The engine waits at its speed while the wheels come up to it. Once they have met, nothing must hold it back: the clutch closes and the gas stays where it was
     const turn = this.wheel * this.ratios[0] * RPM, rush = (out.rpm - (this.rpm || out.rpm)) / dt / at; this.rush = mix(this.rush, rush, 0.3); if (!hand) this.limit = Math.max(at * 1.12, turn * 1.2);
@@ -177,7 +200,9 @@ export class Car {
     if (this.cvt && this.gear > 0) {                               // no steps: the engine chooses its speed, the pulleys follow
       const want = mix(this.idle * 1.5, this.redline * 0.92, Math.pow(clamp(throttle, 0, 1), 0.8)) / RPM / Math.max(this.wheel, 1); this.pulley = clamp((this.pulley || this.ratios[0]) + (clamp(want, this.ratios[this.ratios.length - 1] * 0.75, this.ratios[0]) - (this.pulley || this.ratios[0])) * 0.045, 1.5, 40); ratio = this.pulley;
     }
-    return { throttle: this.start === 1 && this.limit === 0 ? this.hands || 0 : Math.max(this.ease, Math.min(throttle, this.start === 1 || !this.traction ? 1 : this.start ? (this.flow ? this.cap : this.gas ?? 0.7) : this.room)), assist: !this.start && !this.flow, torqueCut: this.cut, torqueMax: this.tq, clutchRpm: this.tq > 0 && this.gear === 1 ? this.slipAt(throttle) : 0, clutch: this.still && !this.start && !this.flow ? 1 : Math.max(this.clutch, this.soft), revLimit: this.limit, gear: this.gear, gearRatio: ratio, wheelSpeed: this.wheel, roadSpeed: this.speed, slipSpeed: this.slip, tyreLoad: this.load, ...this.air, ...extra };
+    // the map changes the answer of the grip, the engine brake map leaves the plates a little open when the grip is shut, and in the pit lane the engine is held at 60 km/h in whatever gear
+    let limit = this.limit, ease = this.ease; if (this.bike) { if (this.map > 1) throttle = Math.pow(throttle, MAPS[this.map][1]); if (this.engine > 1 && this.gear > 0 && !this.start && this.speed > 6) ease = Math.max(ease, (this.engine - 1) * 0.022); if (this.pit && this.gear > 0 && !this.start) limit = Math.max(this.idle * 1.3, PIT / 3.6 / this.wheelR * ratio * RPM); }
+    return { throttle: this.start === 1 && this.limit === 0 ? this.hands || 0 : Math.max(ease, Math.min(throttle, this.start === 1 || !this.traction || this.bike && !this.start ? 1 : this.start ? (this.flow ? this.cap : this.gas ?? 0.7) : this.room)), assist: !this.start && !this.flow, torqueCut: this.cut, torqueMax: this.tq, clutchRpm: this.tq > 0 && this.gear === 1 ? this.slipAt(throttle) : 0, clutch: this.still && !this.start && !this.flow ? 1 : Math.max(this.clutch, this.soft), revLimit: limit, gear: this.gear, gearRatio: ratio, wheelSpeed: this.wheel, roadSpeed: this.speed, slipSpeed: this.slip, tyreLoad: this.load, ...this.air, ...extra };
   }
 }
 export const ratiosOf = p => ['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7', 'g8'].slice(0, p.gears || 6).map(k => p[k] * p.finalG);

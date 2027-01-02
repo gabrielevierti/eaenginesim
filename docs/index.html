@@ -25,17 +25,17 @@
   <section id="stage" data-la="instruments">
     <canvas id="panel"></canvas>
     <p id="msg" role="status"></p>
-    <div id="quick"><div id="qEx"></div><div id="aids"><button id="box" type="button"></button><button id="tc" type="button"></button><button id="launch" type="button"></button></div></div>
+    <div id="quick"><div id="qEx"></div><div id="aids"><button id="box" type="button"></button><button id="tc" type="button"></button><button id="launch" type="button"></button></div><div id="pods"></div></div>
   </section>
 
   <section id="dash" data-la="controls">
     <div id="mini" aria-hidden="true"><i></i><b></b><span></span></div>
-    <div id="brake" class="pedal" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-la="brake"><div class="fill"></div><i class="grip"></i><svg class="blev" viewBox="0 0 88 150" aria-hidden="true"><defs><linearGradient id="lv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef3f5"/><stop offset="1" stop-color="#8b979d"/></linearGradient></defs><path class="perch" d="M70 22h18v44H76q-9-6-9-20z"/><g class="lev"><path d="M78 40Q58 37 42 46T11 52"/><circle cx="10" cy="52" r="8.500"/></g></svg><span data-t="brake"></span></div>
+    <div id="brake" class="pedal" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-la="brake"><div class="fill"></div><canvas class="bar" aria-hidden="true"></canvas><span data-t="brake"></span></div>
     <div id="lock" role="group" data-la="kKey" hidden><canvas id="key"></canvas><button type="button" data-t="kOff"></button><button type="button" data-t="kAcc"></button><button type="button" data-t="kOn"></button><button type="button" data-t="kStart"></button></div>
     <button id="start" type="button"><span data-t="start"></span></button>
     <div id="gears" role="group" data-la="gearbox"><button id="gDown" type="button" data-la="gearDown"><b>−</b></button><button id="gear" type="button">N</button><button id="gUp" type="button" data-la="gearUp"><b>+</b></button></div>
     <div id="reads"></div>
-    <div id="pedal" class="pedal" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-la="gas"><div class="fill"></div><i class="grip"></i><span id="gasL"></span></div>
+    <div id="pedal" class="pedal" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-la="gas"><div class="fill"></div><canvas class="bar" aria-hidden="true"></canvas><span id="gasL"></span></div>
   </section>
 
   <section id="build">

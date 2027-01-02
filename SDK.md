@@ -55,7 +55,7 @@ eaes_render(e, buffer, frames, 2);               // interleaved, about -1..1
 | `wheel_speed`, `gear_ratio` | The engine is tied to the wheels by a clutch with springs. Wheelspin makes the revs jump, a locked wheel drags them down, a bump that lightens the wheels is heard. |
 | `clutch`, `gear`, `assist` | With `assist` the clutch slips off the line and never stalls, and a change of `gear` is carried out the way that car does it (see Gearboxes). Set it to 0 and the driver does everything, stalling included. |
 | `torque_cut` | Skips a share of the explosions, right now. For traction control: quicker than the throttle, and you hear it. |
-| `torque_max` | The most torque the tyre can hold, at the crank, in Nm. The engine keeps itself under it with the gas and by skipping sparks: a traction control that works inside the audio step, smoother than one that runs once a frame. 0 is off. |
+| `torque_max` | The most torque the tyre can hold, at the crank, in Nm. The engine keeps itself under it with the gas and the spark (`tcBite` says how): a traction control that works inside the audio step, smoother than one that runs once a frame. 0 is off. |
 | `clutch_rpm` | The speed at which the clutch slips off the line while `torque_max` is on. 0 leaves it to the engine. |
 | `rev_limit` | A lower rev limit for as long as you want: launch control with the clutch pressed, pit lane limiter, an engine that is overheating. 0 is the engine's own. |
 | `air_speed` | Pushes a little more air into the intake. |
@@ -95,7 +95,7 @@ More numbers, all optional:
 | `kick` | 0 to 1: how violent the change is. Crack from the exhaust, thump through the body, a clutch that bites. |
 | `dogs` | How loud the gear goes in: about 0.7 to 1.3 on a motorcycle, 0.6 in a racing box, 0.4 by hand, 0.2 with two clutches. |
 | `dryClutch` | The rattle of a dry clutch when it is open. |
-| `tcBite` | How much of the traction control you hear. |
+| `tcBite` | How much of the traction control you hear. Under 0.5, as on a road bike, it only closes the plates and delays the spark; above, it also skips explosions, as in racing. |
 | `stKind` | The starter: 0 silent, 1 modern, 2 old and direct, 3 motorcycle, 4 belt of a mild hybrid, 5 external, for racing. |
 | `stVol`, `prime` | Loudness of the starter and of the fuel pump. |
 | `stTurns` | Turns of the crank before it fires. |
@@ -199,6 +199,8 @@ e.update(car.input(throttle));
 ```
 
 Copy `docs/js/` with it. Each engine runs in the audio thread, so a slow frame does not break the sound. `car.js` is a small car with tyres, drag, downforce, a gearbox, traction control and launch control; `car.up()` and `car.down()` move the lever, from neutral to the last gear, and work in automatic too (`car.automatic = false` for a manual one). `car.to(0)` is neutral, `car.to(3)` third. `box` (`dct`, `amt`, `seq`, `auto`, `manual`, `cvt`) and `shiftTime` decide how it changes and how it leaves: `car.launchRpm()` is the speed the launch control holds, `launchAt` sets it by hand. `car.timer` keeps 0-100, 0-200 and 400 m. `tools/check-drive.mjs` drives every car of the list with it. With your own car, call `e.update({ throttle, gear, gearRatio, wheelSpeed, ... })` and move the wheels with `stepWheels()`. `e.exhaust`, `e.intake`, `e.mechanical` and `e.boost` are separate outputs for `PannerNode`. Several engines add up: lower each one, or put a compressor at the end.
+
+On a motorcycle `car.js` has the electronics too. Set them on the car at any time: `car.slide` (traction) and `car.lift` (wheelie) from 0 to 3, `car.engine` (engine braking) and `car.map` from 1 to 3, `car.pit` true or false. `car.hole` is `'front'`, `'both'` or `''` and `car.low` true or false: what the suspension can do; `car.ride()` latches it down or lets it up. Read back `car.nose` (how high the front wheel is, in radians), `car.fork` and `car.tail` (0 open, 1 pressed down), `car.working` (`'slide'`, `'lift'`, `'hand'` or nothing) and `car.thump` (how hard the front wheel has just come down) to draw it. `aidsOf(car)` in `cars.js` says what each motorcycle has.
 
 ## WAV loops
 

@@ -1,13 +1,14 @@
 import { T } from './text.js';
 import { LAYOUTS, layoutById, cylinders, crankPins, firingOrder, intervals, evenFire, balance } from './layouts.js';
 import { SIMPLE_DEFAULT, design, toSpec, release, PIPES, HUMS } from './designer.js';
-import { CARS, CHECKED, carById, startOf } from './cars.js';
+import { CARS, CHECKED, carById, startOf, aidsOf } from './cars.js';
 import { SECTIONS, PARAM, PRESETS, LIVE, RETUNE } from './params.js';
 import { Audio, wasmBytes, wav, zip } from './audio.js';
 import { Panel, accentOf, lookOf } from './panel.js';
 import { Car, carFrom } from './car.js';
 import { Tyres } from './tyres.js';
 import { Lock, STOPS } from './key.js';
+import { Bar } from './bars.js';
 import { toEngine, fromEngine } from './loop.js';
 import { lines, waveMap, ring, color, fit } from './plots.js';
 
@@ -26,7 +27,7 @@ if (saved.data !== DATA) { if (saved.state) saved.state = renew(saved.state); ga
 let state = saved.state || carState(carById('porsche-911-gt3-rs'));
 let spec = toSpec(state), hist = [], future = [];
 const mix = Object.assign({ ex: 1, in: 0.7, me: 0.45, bo: 1, vol: 0.8, place: 'open', rev: 1 }, saved.mix);
-const road = Object.assign({ surface: 'asphalt', down: 60, wind: 0, height: 0, auto: true, tc: true, lc: true, tyres: 50 }, saved.road), down = c => Math.round(c.down * 0.6 * 55.56 * 55.56 / 9.81 / 20) * 20; if (!saved.road && state.car) road.down = down(carById(state.car));      // downforce in kg at 200 km/h, head wind in km/h, metres above the sea
+const road = Object.assign({ surface: 'asphalt', down: 60, wind: 0, height: 0, auto: true, tc: true, lc: true, tyres: 50, aid: { slide: 2, lift: 2, engine: 1, map: 1, pit: false } }, saved.road), down = c => Math.round(c.down * 0.6 * 55.56 * 55.56 / 9.81 / 20) * 20; road.aid = { slide: 2, lift: 2, engine: 1, map: 1, ...road.aid, pit: false }; if (!saved.road && state.car) road.down = down(carById(state.car));      // downforce in kg at 200 km/h, head wind in km/h, metres above the sea
 const t = (k, v = {}) => { let s = T[k] ?? k; if (typeof s === 'string') for (const n in v) s = s.replace(`{${n}}`, v[n]); return s; };
 const nf = (v, d = 0) => (Number.isFinite(v) && Math.abs(v) >= 0.5 * 10 ** -d ? v : 0).toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: true });
 const PSK = () => 1.34102;          // kW to hp
@@ -68,9 +69,11 @@ const push = () => { told = ''; if (pull || holdRpm) audio.post({ t: 'set', v: {
 const weather = () => ({ airTemperature: 20 - road.height * 0.0065, airPressure: 1.013 * Math.pow(1 - road.height / 44330, 5.255) }), answer = {};
 let told = '', around = null, aroundOf = null;                       // what the car needs to know about this engine
 const tyres = new Tyres();                                         // only for this page: the engine has no tyres
+// The electronics of a bike: what it has, and where the rider has put them
+const aidsNow = () => aidsOf(theCar()), rider = () => { const a = aidsNow(), q = road.aid, on = k => a.has.includes(k); return { traction: on('S') && q.slide > 0, slide: q.slide, lift: on('L') ? q.lift : 0, engine: on('E') ? q.engine : 1, map: on('M') ? q.map : 1, pit: on('P') && q.pit, launch: road.lc && on('G'), hole: a.hole, low: a.low }; };
 function drive(dt) {
   const p = spec.params; if (aroundOf !== spec || (dyno && dyno.done && around.of !== dyno)) { const c = theCar(), top = dyno && dyno.done && best(dyno, 'power'), tq = dyno && dyno.done && best(dyno, 'torque'); aroundOf = spec; around = { of: dyno, ...carFrom(p, state.simple, { powerAt: top ? top.rpm : isStock() ? c.psAt : 0, torque: tq ? tq.torque : isStock() ? c.nm : 0, torqueAt: isStock() ? c.nmAt : tq ? tq.rpm : 0 }) }; }
-  if (!car) car = new Car({ neutral: true }); Object.assign(car, around, { automatic: road.auto, traction: road.tc, launch: road.lc, cla: road.down * 9.81 / (0.6 * 55.56 * 55.56) });
+  if (!car) car = new Car({ neutral: true }); Object.assign(car, around, { automatic: road.auto, traction: road.tc, launch: road.lc, ...(state.simple.bike ? rider() : {}), cla: road.down * 9.81 / (0.6 * 55.56 * 55.56) });
   if (auto) { if (!wanted || !road.lc) auto = 0; else if (auto === 1) { gas = car.speed < 0.4 ? 1 : 0; brake = 1; } else { brake = 0; gas = 1; } if (!auto) gas = brake = 0; }      // the launch button holds both pedals for you
   if (p.evKw > 0 && wanted && car.neutral && gas > 0.05 && !car.speed) car.to(1);                 // an electric car has no neutral to rev in
   const out = tele && link && audio.ctx ? fromEngine(k => tele[k], link, p.inertia, spec.cyl.length, answer) : answer;
@@ -126,6 +129,8 @@ async function startStop() {
   audio.post({ t: 'mix', v: { ex: mix.ex, in: mix.in, me: mix.me, bo: mix.bo } }); audio.post({ t: 'quality', v: mix.q ?? -1 }); push();
 }
 const say = k => { message = k; $('msg').textContent = t(k); };
+// a word about the switch just pressed, for a moment
+const note = k => { noted = k; $('msg').textContent = t(k); later('note', () => (noted = ''), 2600); }; let noted = '';
 let was = '', lastTurn = 0;
 const drawStart = () => { const b = $('start'), k = turnsKey(), at = !k ? (wanted ? 'run' : 'off') : crankT ? 'crank' : wanted ? (running ? 'run' : 'on') : acc ? 'acc' : 'off'; if (!k) acc = false; b.classList.toggle('on', wanted); b.dataset.kind = k ? 'key' : 'button'; b.dataset.at = at; b.lastElementChild.textContent = t(wanted ? 'stop' : 'start'); if (was !== at) { was = at; lastTurn = performance.now(); } b.setAttribute('aria-label', t(wanted ? 'stop' : 'start'));
   $('dash').classList.toggle('off', !wanted); $('lock').hidden = !k; const i = { off: 0, acc: 1, on: 2, run: 2, crank: 3 }[at]; [...$('lock').querySelectorAll('button')].forEach((q, j) => press(q, i === j));
@@ -157,7 +162,7 @@ function results() { let a = best(dyno, 'power'), b = best(dyno, 'torque'); if (
   $('rPow').textContent = nf(a.power * PSK()); $('rTq').textContent = nf(b.torque, b.torque < 30 ? 1 : 0); }
 
 // ---------------------------------------------------------------- instruments, frame by frame
-const dials = new Panel($('panel'));
+const dials = new Panel($('panel')), barL = new Bar($('brake'), -1), barR = new Bar($('pedal'), 1);
 // a gamepad, when there is one: triggers for the pedals, A or right shoulder up, X or left shoulder down, Y launch, Start for the engine
 let padOn = false, padWas = [];
 function pad() {
@@ -172,6 +177,7 @@ function frame(now) {
   pad(); const g0 = gas, b0 = brake, ease = (v, to) => { v += (to - v) * Math.min(1, dt * (to > v ? 32 : 40)); return Math.abs(to - v) < 0.004 ? to : v; }; if (!auto) { gas = ease(gas, keyGas ? 1 : gasTo); brake = ease(brake, keyBrake ? 1 : brakeTo); }
   if (pull) { pull.t += dt; pull.rpm = Math.min(pull.from + (pull.to - pull.from) * Math.max(0, pull.t - 0.8) / pull.dur, pull.to); gas = 1; if (pull.rpm >= pull.to) { pull = null; gas = 0; say('hintGas'); } push(); }
   else if (!holdRpm) drive(dt * slow); else if (gas !== g0) push();
+  if (state.simple.bike) { barR.draw(gas); barL.draw(brake); }
   for (const [id, v, v0] of [['pedal', gas, g0], ['brake', brake, b0]]) if (v !== v0) { const f = $(id); f.firstElementChild.style.height = v * 100 + '%'; f.style.setProperty('--v', v.toFixed(3)); f.setAttribute('aria-valuenow', Math.round(v * 100)); }
   if (held) { if (running && tele && tele.rpm > spec.params.idle * 0.75 && message !== 'keyGo') say('keyGo'); }
   else if (crankT) { const s = now - crankT, alone = tele && running && (tele.rpm > spec.params.idle * 0.75 || spec.params.evKw > 0); aloneT = alone ? aloneT || now : 0; if ((alone && now - aloneT > 200 && s > 500) || s > 4500) { crankT = 0; push(); say(running ? (car && !car.neutral ? 'hintRoad' : 'hintGas') : 'stalled'); if (!running) wanted = false; drawStart(); } }
@@ -183,6 +189,11 @@ function frame(now) {
 }
 // what the instruments show
 let gearWas = 0, shown = { t: 0, rows: [] }, look = { kind: 'screen', skin: 'steel' }, accent = '#ffc76b';
+const lampsOf = L => { if (!state.simple.bike) return L; const a = aidsNow().has; return L.filter(([n]) => n === 'TC' ? a.includes('S') : n === 'LC' ? a.includes('G') : true); };
+function bikeNow(on, live) {
+  const a = aidsNow(), q = road.aid, w = on && live && gas > 0.1 && car.speed > 0.5 ? car.working : '', C = [['S', 'TC', q.slide, w === 'slide'], ['L', 'AW', q.lift, w === 'lift'], ['E', 'EB', q.engine, on && live && gas < 0.05 && car.speed > 8 && q.engine > 1], ['M', 'MAP', q.map, false]].filter(k => a.has.includes(k[0])).map(k => k.slice(1));
+  return { bike: live ? { nose: car.nose, fork: car.fork, tail: car.tail, low: car.latched || car.squat } : { nose: 0, fork: 0.3, tail: 0.3 }, aids: C, sign: on && live && (car.pit ? 'PIT 60' : car.start === 1 ? 'LAUNCH' : '') };
+}
 function panel(rpm) {
   const p = spec.params, T0 = tele || {}, on = running, live = car && !pull && !holdRpm, going = live && (!car.neutral || car.speed > 0.3), now = performance.now(), T1 = live && car.timer;
   if (now - shown.t > 110) {
@@ -190,17 +201,32 @@ function panel(rpm) {
     if (going) r.unshift(T1 && !T1.t100 && T1.on && T1.t < 60 ? [t('r100'), `${nf(T1.t, 1)}…`] : [t('r100'), s(T1 && T1.t100)]); r.push(forced || (going ? [t('rG'), `${nf(car.pull / 9.81, 2)} g`] : p.evKw > 0 ? [t('rpm'), nf(Math.round(rpm / 10) * 10)] : map)); if (going) { if (forced) r.push([t('rG'), `${nf(car.pull / 9.81, 2)} g`]); r.push([t('r200'), s(T1 && T1.t200)], [t('r400'), s(T1 && T1.d400)]); } else if (forced) r.push(map);
     shown = { t: now, rows: r };
   }
-  return { look, accent, top: +state.simple.top || 220, boost: on && p.forced && !(p.evKw > 0) ? T0.boost : 0, boostMax: p.forced && !(p.evKw > 0) ? Math.max(0.3, p.boost || 0.8) : 0, load: on ? Math.max(0, Math.min(1, pull ? 1 : gas)) : 0, speed: live ? car.speed * 3.6 : 0, going, power: on && p.evKw > 0 ? T0.power / p.evKw : 0, rpm, red: p.redline, running: on, gear: live && !car.neutral ? (car.cvt || p.evKw > 0 ? 'D' : car.gear) : 'N', limit: on && T0.cut > 0.5 && !(live && car.start === 1), rows: shown.rows,
-    lamps: [['TC', !!(going && on && road.tc && gas > 0.1 && (car.cut > 0.06 || (car.cap < gas * 0.97 && car.speed > 0.5))), '#e8a915'], ['LC', !!(live && car.start), '#35a853'], ['LIM', !!(on && T0.cut > 0.5), '#e0402c'], ['M', !!(live && !car.cvt && (!road.auto || car.hand > 0)), '#4aa3ff']] };
+  return { look, accent, top: +state.simple.top || 220, boost: on && p.forced && !(p.evKw > 0) ? T0.boost : 0, boostMax: p.forced && !(p.evKw > 0) ? Math.max(0.3, p.boost || 0.8) : 0, load: on ? Math.max(0, Math.min(1, pull ? 1 : gas)) : 0, speed: live ? car.speed * 3.6 : 0, going, power: on && p.evKw > 0 ? T0.power / p.evKw : 0, rpm, red: p.redline, running: on, gear: live && !car.neutral ? (car.cvt || p.evKw > 0 ? 'D' : car.gear) : 'N', limit: on && T0.cut > 0.5 && !(live && car.start === 1) && !(car && car.pit), rows: shown.rows,  ...(state.simple.bike ? bikeNow(on, live) : {}),
+    lamps: lampsOf([['TC', !!(going && on && road.tc && gas > 0.1 && (car.working === 'slide' || car.cut > 0.06 || (car.cap < gas * 0.97 && car.speed > 0.5))), '#e8a915'], ['LC', !!(live && car.start), '#35a853'], ['LIM', !!(on && T0.cut > 0.5), '#e0402c'], ['M', !!(live && !car.cvt && (!road.auto || car.hand > 0)), '#4aa3ff']]) };
+}
+// the switches on the handlebar, each with its value on it. In the colours riders use: red engine braking, orange traction, green map, white pit lane, blue wheelie and launch
+const STEP = { E: ['engine', 1], S: ['slide', 0], M: ['map', 1], L: ['lift', 0] };
+function podsBuild() {
+  const box = $('pods'); box.replaceChildren(); if (!state.simple.bike) return; const a = aidsNow(), B = { E: ['EB', '#ff6a5c'], S: ['TC', '#ffa23a'], M: ['MAP', '#4fd08f'], P: ['PIT', '#eef3f5'], L: ['AW', '#6fb2ff'], G: ['LC', '#6fb2ff'], R: ['RIDE', '#ffd84a'], A: ['AUTO', '#c3ced3'] };
+  const make = k => { const [lab, col] = B[k], b = el('button', { type: 'button', className: 'pb', style: `--k:${col}`, 'aria-label': t('a' + k) }, el('i'), lab); b.dataset.k = k; tap(b, () => podTap(k)); return b; }, cvt = state.simple.cvt;
+  for (const g of [['E', 'S', 'M', 'P'], ['L', 'G', 'R', 'A']]) { const own = g.filter(k => (k === 'A' ? !cvt : k === 'R' ? a.hole || a.low : a.has.includes(k))); if (own.length) box.append(el('div', { className: 'pod' }, own.map(make))); }
+}
+function podTap(k) {
+  const q = road.aid; if (STEP[k]) { const [n, lo] = STEP[k]; q[n] = q[n] >= 3 ? lo : q[n] + 1; note('a' + k + q[n]); } else if (k === 'P') { q.pit = !q.pit; note(q.pit ? 'aP1' : 'aP0'); } else if (k === 'A') { setBox(!road.auto); note(road.auto ? 'aA1' : 'aA0'); } else if (k === 'G') launch();
+  else if (k === 'R' && car) { Object.assign(car, rider()); if (car.ride()) note(car.latched || car.squat ? (car.speed < 1 ? 'aR1' : 'aR2') : 'aR0'); } save(); readouts();
+}
+function pods(launching) {
+  const q = road.aid; for (const b of $('pods').querySelectorAll('.pb')) { const k = b.dataset.k, i = b.firstChild, v = STEP[k] ? q[STEP[k][0]] || 'off' : k === 'P' ? (q.pit ? '60' : 'off') : k === 'A' ? (road.auto ? 'A' : 'M') : k === 'G' ? ['', 'GO', '↑'][launching] || (auto ? '…' : '▲') : car && (car.latched || car.squat) ? '▼' : '–', x = String(v === 'off' ? (k === 'P' ? '60' : '0') : v); if (i.textContent !== x) i.textContent = x;
+    const act = k === 'P' ? q.pit : k === 'G' ? launching > 0 : k === 'R' ? !!(car && (car.latched || car.squat)) : k === 'S' ? !!(car && car.working === 'slide' && gas > 0.1 && car.speed > 0.5) : k === 'L' ? !!(car && car.working === 'lift' && gas > 0.1) : false; b.classList.toggle('on', act); b.classList.toggle('off', v === 'off' || v === '–'); if (k === 'G') b.disabled = !road.lc; }
 }
 function readouts() {
   const L = $('launch'), k = auto === 2 || (car && car.start === 2) ? 2 : car && car.start === 1 ? 1 : 0, cvt = !!(car && car.cvt), g = car && !car.neutral ? car.gear : 0, B = $('box'), C = $('tc'), G = $('gear'), put = (e, v) => { if (e.textContent !== v) e.textContent = v; };
-  L.dataset.s = k; put(L, k === 2 ? t(auto ? 'lcLift' : 'lcGone') : k === 1 ? t(auto ? 'lcGo' : 'lcBrake') : auto ? t('lcWait') : t('lcArm')); L.disabled = !road.lc || cvt || !!state.simple.ev; put(B, t(road.auto ? 'gbAuto' : 'gbMan')); press(B, !road.auto); B.disabled = cvt || !!state.simple.ev; put(C, t(road.tc ? 'tcBOn' : 'tcBOff')); press(C, !road.tc);
+  L.dataset.s = k; pods(k); put(L, k === 2 ? t(auto ? 'lcLift' : 'lcGone') : k === 1 ? t(auto ? 'lcGo' : 'lcBrake') : auto ? t('lcWait') : t('lcArm')); L.disabled = !road.lc || cvt || !!state.simple.ev; put(B, t(road.auto ? 'gbAuto' : 'gbMan')); press(B, !road.auto); B.disabled = cvt || !!state.simple.ev; put(C, t(road.tc ? 'tcBOn' : 'tcBOff')); press(C, !road.tc);
   const next = !!(car && car.want && car.want !== g); put(G, next ? String(car.want) : g ? (cvt || state.simple.ev ? 'D' : String(g)) : 'N'); G.classList.toggle('next', next);
   // the gear goes in: the number slides into its place, from below going up and from above going down
   if (g !== gearWas) { const d = g > gearWas ? 1 : -1; gearWas = g; if (G.animate && !lock.calm.matches) G.animate([{ transform: `translateY(${d * 46}%) scale(.8)`, color: accent, opacity: 0.2 }, { transform: `translateY(${-d * 5}%) scale(1.08)`, color: accent, opacity: 1, offset: 0.6 }, { transform: 'none' }], { duration: 190, easing: 'ease-out' }); } G.setAttribute('aria-label', t('gearNow', { g: G.textContent }));
   if (view !== 'drive') { const M = $('mini'), p = spec.params, r = running ? needle : 0; M.firstElementChild.style.transform = `scaleX(${Math.min(1, r / p.redline)})`; M.classList.toggle('hot', r > p.redline * 0.965); put(M.children[1], `${nf(Math.round(r / 10) * 10)} ${t('rpm')}`); put(M.children[2], car && car.speed > 0.4 ? `${nf(car.speed * 3.6)} km/h` : ''); }
-  put($('msg'), car && car.start === 1 ? t(car.box === 'manual' ? 'lcFoot' : car.box === 'auto' ? 'lcOil' : 'lcUnit', { n: nf(Math.round(car.at / 50) * 50) }) : car && car.speed > 3 && /^(hint|key)/.test(message) ? '' : t(message));
+  put($('msg'), noted ? t(noted) : car && car.start === 1 ? t(car.box === 'manual' ? 'lcFoot' : car.box === 'auto' ? 'lcOil' : 'lcUnit', { n: nf(Math.round(car.at / 50) * 50) }) : car && car.speed > 3 && /^(hint|key)/.test(message) ? '' : t(message));
   if (tab === 'road') roadLive();
   const r = $('reads'); if (!r.clientWidth) return; const T0 = tele || {}, on = running, rows = [[t('rMap'), on ? nf(T0.map, 2) + ' bar' : '–'], [t('rEgt'), on ? nf(T0.egt - 273) + ' °C' : '–'], [t('rAdv'), on ? nf(T0.adv) + '°' : '–'], [t('rLam'), on ? nf(T0.lambda, 2) : '–']];
   if (r.children.length !== rows.length) r.replaceChildren(...rows.map(() => el('div', {}, el('b'), el('span')))); rows.forEach(([a, b], i) => { put(r.children[i].firstChild, b); put(r.children[i].lastChild, a); });
@@ -220,7 +246,7 @@ function pull2(d) {
 const shift = d => lever(() => (d > 0 ? car.up() : car.down())), toGear = k => lever(() => car.to(k));
 const setBox = v => { road.auto = v; if (car) car.hand = 0; save(); if (tab === 'road') pane(); readouts(); };
 // Launch control with one finger: the first tap holds brake and gas, the second lets the brake go; touching a pedal gives them back to you.
-const launch = () => { if (!road.lc || (car && car.cvt)) return; const was = auto; if (!was) { lever(() => { if (car.neutral) car.up(); }); getGoing(); } auto = was === 1 ? (car && car.start === 1 ? 2 : 0) : was === 2 ? 0 : 1; if (!auto) gas = brake = 0; };
+const launch = () => { if (!road.lc || (car && car.cvt)) return; const was = auto; if (!was) { lever(() => { if (car.neutral) car.up(); }); getGoing(); } if (!was && state.simple.bike && car && car.speed < 1 && !car.latched && !car.squat) { Object.assign(car, rider()); car.ride(); } auto = was === 1 ? (car && car.start === 1 ? 2 : 0) : was === 2 ? 0 : 1; if (!auto) gas = brake = 0; };
 // A second finger must work while the first holds a pedal. Phones make no 'click' out of it, so buttons answer to the touch itself;
 // the click that may follow is ignored, and a click from the keyboard still counts
 function tap(b, f) { let last = -1e9; b.addEventListener('pointerdown', e => { if (e.button) return; last = performance.now(); e.preventDefault(); f(); }); b.addEventListener('click', e => { if (!e.detail && performance.now() - last > 700) f(); }); }
@@ -519,7 +545,7 @@ const setPlace = v => { mix.place = v; audio.setPlace(v); save(); if (tab === 's
 // the things one wants under the finger while the engine runs: how it breathes out (an electric car: its voice), where it is heard
 function quick() {
   const row = (lab, items, get, set) => el('div', { className: 'qk' }, el('span', {}, lab), el('div', { className: 'qs', role: 'group', 'aria-label': lab }, items.map(([v, name]) => { const b = el('button', { type: 'button' }, name); tap(b, () => set(v)); binds.push(() => press(b, get() === v)); return b; })));
-  const c = theCar(), q = k => t('pq_' + k); look = lookOf(c, state.simple); accent = accentOf(c && c.brand); document.body.classList.toggle('bike', !!state.simple.bike); document.documentElement.style.setProperty('--acc', accent); $('gasL').textContent = t(state.simple.bike ? 'throttle' : 'gas');
+  const c = theCar(), q = k => t('pq_' + k); look = lookOf(c, state.simple); accent = accentOf(c && c.brand); document.body.classList.toggle('bike', !!state.simple.bike); document.documentElement.style.setProperty('--acc', accent); podsBuild(); $('gasL').textContent = t(state.simple.bike ? 'throttle' : 'gas');
   if (state.simple.ev) { const s = el('select', { 'aria-label': t('qHum') }, el('option', { value: '' }, t('humOwn')), HUMS.filter(k => k !== 4 || spec.params.evRed > 0).map(k => el('option', { value: k }, t('hum' + k)))); s.addEventListener('change', () => setHum(s.value === '' ? undefined : +s.value)); binds.push(() => (s.value = state.hum ?? '')); $('qEx').replaceChildren(el('div', { className: 'qk' }, el('span', {}, t('qHum')), s)); }
   else $('qEx').replaceChildren(c ? row(t('qEx'), PIPES.map(p => [p, q(p)]), () => state.pipe || 'stock', setPipe) : row(t('qEx'), ['quiet', 'sport', 'open', 'tuned'].map(p => [p, q(p)]), () => (state.pipe === 'tuned' ? 'tuned' : state.simple.exhaust), setMade));
 }

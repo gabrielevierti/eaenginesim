@@ -224,7 +224,7 @@ float wheelV;               // vehicle speed m/s
 float idleAir, idleInt, thrEff, thrTo, thrK, thrCmd; float upT;       // thrTo: where the throttle is going, thrEff: where it is now
 float nzS;                  // keeps the loudness of a hiss the same at every simulation rate
 float knockRet, turboW[2], compM[2], wgPos[2], wgInt[2], wgSee[2], wgSlow[2], bovOpen;
-int cut, cutFuel, running, overrun, limOn, limBang; float limT, limRet, limSkip, limAcc, limThr, limSoft, limK, limLp[4], plateK; float idleArea, rpmF, rpmA, rpmS;
+int cut, cutFuel, running, overrun, limOn, limBang; float limT, tcRet, limRet, limSkip, limAcc, limThr, limSoft, limK, limLp[4], plateK; float idleArea, rpmF, rpmA, rpmS;
 float fuelPoolF[2], fuelPoolA[2], popE[2], popT[2], popFlash;
 float cycW, cycAng, cycAir, cycFuel, cycEgtE, cycEgtM, cycPk, cycFr, cycKnock, cycTime, cycMis;
 Rng rng;
@@ -589,7 +589,7 @@ void build1(float sampleRate, int keep) {
     for (int k = 0; k < 2; k++) edge[k].set(dull ? 2300.0f : 4200.0f, (6.0f + 4 * dull) * e, sr); edge[2].set(3200, 6 * e, sr); pvK = PV(evKw) > 0 ? -1 : (int)(PV(pipeKind) + 0.5f); { const float wool = PV(mufAbs) > 0.1f ? -10.0f : -2.5f; for (int k = 0; k < 2; k++) { pvH[k].set(pvK == 1 ? 750.0f : pvK == 2 ? EX_R : 560.0f, pvK == 1 ? 7.0f : pvK == 2 ? -8.0f : wool, sr); pvE[k] = pvL[k] = pvB[k] = 0; for (int j = 0; j < 4; j++) pvA[k][j] = Svf(); } }
     coarse = PV(cellMm) > 40; if (coarse) { steepK *= 1.8f; const float c = PV(cellMm) > 78 ? 1.35f : 1; for (int k = 0; k < 2; k++) fill[k].set(1700 / c, 11 * c, sr); }      // longer cells swallow the high notes: give them back
   }
-  omega = 0; theta = 0; idleInt = PV(fuel) > 1.5f && PV(fuel) < 2.5f ? 0.15f : 0; overrun = 0; rpmF = rpmA = rpmS = 0; popWin = 0; idleAir = 0; thrEff = thrTo = 0; knockRet = 0; cut = cutFuel = limOn = limBang = 0; limT = limRet = limSkip = limAcc = 0; limThr = 1; running = 0; bovOpen = 0;
+  omega = 0; theta = 0; idleInt = PV(fuel) > 1.5f && PV(fuel) < 2.5f ? 0.15f : 0; overrun = 0; rpmF = rpmA = rpmS = 0; popWin = 0; idleAir = 0; thrEff = thrTo = 0; knockRet = 0; cut = cutFuel = limOn = limBang = 0; limT = tcRet = limRet = limSkip = limAcc = 0; limThr = 1; running = 0; bovOpen = 0;
   cycW = cycAng = cycAir = cycFuel = cycEgtE = cycEgtM = cycPk = cycFr = cycKnock = cycTime = cycMis = 0;
   if (keep) { omega = oldW; theta = oldTh; turboW[0] = oldT0; turboW[1] = oldT1; curGear = oldGear; wheelV = oldV; knockRet = oldRet; rpmF = rpmA = rpmS = oldW * 9.5493f; idleInt = oldIdle; running = oldRun; }
   for (int k = 0; k < 5; k++) { static const float f[5] = {88, 196, 455, 1130, 2450}, t[5] = {0.034f, 0.021f, 0.012f, 0.006f, 0.0028f}; const float w = TAU * f[k] * dt; clS[k] = f_sinq(wrap(w)); clC[k] = f_sinq(wrap(w + PI * 0.5f)); clD[k] = f_exp(-dt / t[k]); clX[k] = clY[k] = 0; }
@@ -635,7 +635,7 @@ void planBurn(Cyl& c) {                       // called about 70 degrees before 
   if (thrCmd < 0.03f && !diesel) { float e = (PV(idle) - 0.5f * (rpmF + omega * 9.5493f)) / PV(idle); adv += (e > 0 ? f_min(e * 130, 13.0f) : f_max(e * 110, -24.0f)) - 12; }
   c.clack = diesel ? (1 + f_clamp(0.38f * grOut[&c - cyl], -0.4f, 0.5f)) * f_clamp(1 + 0.2f * rng.gauss(), 0.4f, 1.8f) : 1 + rough * (0.3f * grOut[&c - cyl] + 0.12f * PV(cyclic) * rng.gauss());      // no two knocks of a diesel are the same: the metal between cylinder and ear differs, and so does the delay
   c.burnAdj = 1 + 0.03f * c.odd + PV(cyclic) * (0.007f + 0.3f * xr * xr) * rng.gauss();
-  c.sp = -f_clamp(adv + 1.2f * c.odd - limRet, -28, 65);
+  c.sp = -f_clamp(adv + 1.2f * c.odd - limRet - tcRet, -28, 65);
   c.spark = 1;
   if (lam > 1.75f || lam < 0.5f || xr > 0.70f || m < 1e-7f) c.spark = 0;
   if (!diesel && c.spark && xr > 0.46f && rng.uni() < (xr - 0.46f) * (thrCmd < 0.03f && PV(vvt) > 0.5f ? 0.4f : 1.5f) * PV(cyclic)) c.spark = 0;      // a modern one hardly ever misses a beat at idle
@@ -1029,11 +1029,14 @@ void control() {
   tcAct = 0; const float most = f_max(Vd * ncyl * 1e3f * 60, 5);
   if ((int)(PV(mode) + 0.5f) == 4 && PV(torqueMax) > 0) {
     tcLim += (PV(torqueMax) - tcLim) * f_min(cdt * (tcLim > 0 ? 45.0f : 1e6f), 1.0f); const int off = lockF < 0.5f && PV(slipRpm) > 0 && drvW < PV(slipRpm) * 0.1047f;
-    const float allow = f_max(tcLim * (off ? 1 + 1.5f * f_clamp((PV(slipRpm) - rpm - 4 * f_max(rpm - rpmS, 0)) / PV(slipRpm) * 2, -0.9f, 1) : 1), most * 0.05f), e = (TV(torque) - allow) / f_max(allow, most * 0.25f);
+    const float allow = f_max(tcLim * (off ? 1 + 1.5f * f_clamp((PV(slipRpm) - rpm - 8 * f_max(rpm - rpmS, 0)) / PV(slipRpm) * 0.9f, -0.9f, 1) : 1), most * 0.05f), e = (TV(torque) - allow) / f_max(allow, most * 0.25f);
     if (cmd > 0.05f && shiftT <= 0 && !blip && meet <= 0) { tcG = f_clamp(tcG * f_exp(-f_clamp(e, -0.5f, 1.0f) * cdt * f_min(13.0f, rpm * 0.004f)), 0.05f, 1.0f); tcAct = f_clamp((cmd - tcG) * 3, 0, 1); }
     else if (cmd <= 0.05f) tcG += (1 - tcG) * f_min(cdt * 1.5f, 1.0f);
-    cmd = f_min(cmd, f_min(tcG * (1 + 0.30f * PV(tcBite) * tcAct), 1.0f)); tcAct *= 0.20f * PV(tcBite); if (e > 0.25f && !off && tcG < 0.999f) tcAct = f_max(tcAct, f_min((e - 0.25f) * 0.9f, 0.5f));
-  } else { tcG = 1; tcLim = 0; }
+    cmd = f_min(cmd, f_min(tcG * (1 + 0.30f * PV(tcBite) * tcAct), 1.0f)); tcAct *= PV(tcBite) < 0.5f ? 0 : 0.20f * PV(tcBite); 
+    // a road engine is not made to misfire on purpose: there the spark only comes later, which takes torque away without a sound, and explosions are left out only when everything else is too slow
+    const int road = PV(tcBite) < 0.5f; const float late = road && cmd > 0.05f && tcG < 0.999f ? f_clamp(e * 26, 0, 16) : 0; tcRet += (late - tcRet) * f_min(cdt * 30, 1.0f);
+    if (e > (road ? 1.1f : 0.25f) && !off && tcG < 0.999f) tcAct = f_max(tcAct, f_min((e - (road ? 1.1f : 0.25f)) * 0.9f, 0.5f));
+  } else { tcG = 1; tcLim = 0; tcRet = 0; }
   thrCmd += (cmd - thrCmd) * cdt * 45;
   // rev limiter. The car can ask for a lower one: launch control, pit lane, an engine that must be spared
   if ((int)(PV(mode) + 0.5f) == 4 && PV(revLimit) > PV(idle)) red = f_min(red, PV(revLimit));
