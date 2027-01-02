@@ -276,10 +276,10 @@ int eaes_set_exhaust(eaes_engine* s, int at) {
   if (at < 0 || at > 2) return 0; std::lock_guard<std::mutex> l(s->guard); float* P = s->e.P; static const int K[13] = {P_mufVol, P_mufAbs, P_mufType, P_cat, P_edge, P_pops, P_loud, P_fuelCut, P_tailDia, P_cross, P_priUneven, P_spread, P_exMode};
   for (int i = 0; i < 13; i++) if (s->pipeAt) P[K[i]] = s->pipeWas[i]; else s->pipeWas[i] = P[K[i]];
   const float can = 2 * f_sqrt(PI / 4 * P[P_bore] * P[P_bore] * P[P_stroke] * P[P_ncyl] / 1000 / 2000); const int oil = P[P_fuel] > 1.5f && P[P_fuel] < 2.5f; const float up = P[P_mufType] > 0.5f ? 1.7f : 1;
-  if (at == 1) { P[P_mufVol] *= 0.45f; P[P_mufAbs] *= 0.4f; P[P_mufType] = 0; P[P_edge] *= 0.9f; P[P_pops] = oil ? 0 : f_max(P[P_pops], 0.55f); P[P_loud] = 1.25f * up; }
+  if (at == 1) { P[P_mufVol] *= 0.45f; P[P_mufAbs] *= 0.4f; P[P_mufType] = 0; P[P_edge] *= 0.9f; P[P_pops] = oil ? 0 : f_max(P[P_pops], 0.55f); P[P_loud] = 1.75f * up; }
   // pipes of equal length, the two banks joined, a wider pipe and a small silencer that takes away the noise and leaves the notes
   if (at == 2) { P[P_mufVol] = f_max(can * 0.4f, 1); P[P_mufAbs] = 0.3f; P[P_mufType] = 0; P[P_priUneven] *= 0.25f; P[P_spread] *= 0.55f; if ((int)(P[P_exMode] + 0.5f) == 2) P[P_cross] = 2; P[P_tailDia] *= 1.08f; P[P_edge] *= 0.75f; P[P_pops] = oil ? 0 : f_max(f_min(P[P_pops], 0.55f), 0.45f); P[P_loud] = 1.6f * up; }
-  s_build(s, 1); s->pipeAt = at; return 1;
+  P[P_pipeKind] = (float)at; s_build(s, 1); s->pipeAt = at; return 1;
 }
 float eaes_get_param(const eaes_engine* s, const char* n) { int i = paramIndex(n); return i < 0 ? 0.0f : s->e.P[i]; }
 float eaes_measure_torque(eaes_engine* s, float rpm) {

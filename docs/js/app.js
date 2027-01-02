@@ -4,7 +4,7 @@ import { SIMPLE_DEFAULT, design, toSpec, release, PIPES, HUMS } from './designer
 import { CARS, CHECKED, carById, startOf } from './cars.js';
 import { SECTIONS, PARAM, PRESETS, LIVE, RETUNE } from './params.js';
 import { Audio, wasmBytes, wav, zip } from './audio.js';
-import { Panel, accentOf } from './panel.js';
+import { Panel, accentOf, lookOf } from './panel.js';
 import { Car, carFrom } from './car.js';
 import { Tyres } from './tyres.js';
 import { Lock, STOPS } from './key.js';
@@ -182,7 +182,7 @@ function frame(now) {
   const still = !wanted && !running && !pull && !gas && !brake && needle < 1 && !(car && car.speed); still ? setTimeout(() => requestAnimationFrame(frame), 100) : requestAnimationFrame(frame);
 }
 // what the instruments show
-let gearWas = 0, shown = { t: 0, rows: [] }, kind = 'car', accent = '#ffc76b';
+let gearWas = 0, shown = { t: 0, rows: [] }, look = { kind: 'screen', skin: 'steel' }, accent = '#ffc76b';
 function panel(rpm) {
   const p = spec.params, T0 = tele || {}, on = running, live = car && !pull && !holdRpm, going = live && (!car.neutral || car.speed > 0.3), now = performance.now(), T1 = live && car.timer;
   if (now - shown.t > 110) {
@@ -190,7 +190,7 @@ function panel(rpm) {
     if (going) r.unshift(T1 && !T1.t100 && T1.on && T1.t < 60 ? [t('r100'), `${nf(T1.t, 1)}…`] : [t('r100'), s(T1 && T1.t100)]); r.push(forced || (going ? [t('rG'), `${nf(car.pull / 9.81, 2)} g`] : p.evKw > 0 ? [t('rpm'), nf(Math.round(rpm / 10) * 10)] : map)); if (going) { if (forced) r.push([t('rG'), `${nf(car.pull / 9.81, 2)} g`]); r.push([t('r200'), s(T1 && T1.t200)], [t('r400'), s(T1 && T1.d400)]); } else if (forced) r.push(map);
     shown = { t: now, rows: r };
   }
-  return { kind, accent, speed: live ? car.speed * 3.6 : 0, going, power: on && p.evKw > 0 ? T0.power / p.evKw : 0, rpm, red: p.redline, running: on, gear: live && !car.neutral ? (car.cvt || p.evKw > 0 ? 'D' : car.gear) : 'N', limit: on && T0.cut > 0.5 && !(live && car.start === 1), rows: shown.rows,
+  return { look, accent, top: +state.simple.top || 220, boost: on && p.forced && !(p.evKw > 0) ? T0.boost : 0, boostMax: p.forced && !(p.evKw > 0) ? Math.max(0.3, p.boost || 0.8) : 0, load: on ? Math.max(0, Math.min(1, pull ? 1 : gas)) : 0, speed: live ? car.speed * 3.6 : 0, going, power: on && p.evKw > 0 ? T0.power / p.evKw : 0, rpm, red: p.redline, running: on, gear: live && !car.neutral ? (car.cvt || p.evKw > 0 ? 'D' : car.gear) : 'N', limit: on && T0.cut > 0.5 && !(live && car.start === 1), rows: shown.rows,
     lamps: [['TC', !!(going && on && road.tc && gas > 0.1 && (car.cut > 0.06 || (car.cap < gas * 0.97 && car.speed > 0.5))), '#e8a915'], ['LC', !!(live && car.start), '#35a853'], ['LIM', !!(on && T0.cut > 0.5), '#e0402c'], ['M', !!(live && !car.cvt && (!road.auto || car.hand > 0)), '#4aa3ff']] };
 }
 function readouts() {
@@ -303,7 +303,7 @@ const setHum = v => change(s => { if (v === undefined) delete s.hum; else s.hum 
 function carBar() {
   const box = el('div', { className: 'car' }); binds.push(() => {
     const c = theCar(); if (!c) { box.replaceChildren(el('button', { className: 'btn go', on: { click: showCars } }, t('pickCar')), el('p', { className: 'sub' }, t('carSub', { n: CARS.length }))); return; }
-    const stock = isStock(), a = stock && at(c.psAt, 'power'), b = stock && at(plateau(c), 'torque');
+    const stock = isStock(), a = stock && !fresh && at(c.psAt, 'power'), b = stock && !fresh && at(plateau(c), 'torque');      // while the new one is not measured yet, no figures of the one before
     box.replaceChildren(el('h2', {}, carName(c)), el('p', { className: 'sub' }, stock ? (a && b ? t('carDecl', { p: nf(psOut(c.ps)), u: t('pow'), pr: nf(c.psAt), q: nf(c.nm), qr: c.nmTo ? `${nf(c.nmAt)}–${nf(c.nmTo)}` : nf(c.nmAt), a: nf(a * PSK()), b: nf(b) }) : `${c.year}, ${LAY().name}, ${nf(c.cc)} cm³`) : t('carMod')), el('div', { className: 'bar' }, el('button', { className: 'btn go', on: { click: showCars } }, t('carChange')), stock ? '' : el('button', { className: 'btn', on: { click: () => open(carState(c)) } }, t('carReset'))));
   }); return box;
 }
@@ -519,7 +519,7 @@ const setPlace = v => { mix.place = v; audio.setPlace(v); save(); if (tab === 's
 // the things one wants under the finger while the engine runs: how it breathes out (an electric car: its voice), where it is heard
 function quick() {
   const row = (lab, items, get, set) => el('div', { className: 'qk' }, el('span', {}, lab), el('div', { className: 'qs', role: 'group', 'aria-label': lab }, items.map(([v, name]) => { const b = el('button', { type: 'button' }, name); tap(b, () => set(v)); binds.push(() => press(b, get() === v)); return b; })));
-  const c = theCar(), q = k => t('pq_' + k); kind = state.simple.ev ? 'ev' : 'car'; accent = accentOf(c && c.brand); document.body.classList.toggle('bike', !!state.simple.bike); document.documentElement.style.setProperty('--acc', accent); $('gasL').textContent = t(state.simple.bike ? 'throttle' : 'gas');
+  const c = theCar(), q = k => t('pq_' + k); look = lookOf(c, state.simple); accent = accentOf(c && c.brand); document.body.classList.toggle('bike', !!state.simple.bike); document.documentElement.style.setProperty('--acc', accent); $('gasL').textContent = t(state.simple.bike ? 'throttle' : 'gas');
   if (state.simple.ev) { const s = el('select', { 'aria-label': t('qHum') }, el('option', { value: '' }, t('humOwn')), HUMS.filter(k => k !== 4 || spec.params.evRed > 0).map(k => el('option', { value: k }, t('hum' + k)))); s.addEventListener('change', () => setHum(s.value === '' ? undefined : +s.value)); binds.push(() => (s.value = state.hum ?? '')); $('qEx').replaceChildren(el('div', { className: 'qk' }, el('span', {}, t('qHum')), s)); }
   else $('qEx').replaceChildren(c ? row(t('qEx'), PIPES.map(p => [p, q(p)]), () => state.pipe || 'stock', setPipe) : row(t('qEx'), ['quiet', 'sport', 'open', 'tuned'].map(p => [p, q(p)]), () => (state.pipe === 'tuned' ? 'tuned' : state.simple.exhaust), setMade));
 }

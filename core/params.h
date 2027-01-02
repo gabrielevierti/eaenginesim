@@ -46,4 +46,4 @@
   /* traction control inside the engine: most torque allowed right now (0 none), speed at which the clutch may slip off the line, how much of the job is done by skipping sparks */ \
   X(torqueMax, 0) X(slipRpm, 0) X(tcBite, 0) \
   /* how it is started: 0 no sound, 1 modern starter with a reduction gear, 2 old direct starter, 3 motorcycle, 4 belt of a mild hybrid, 5 the machine a mechanic holds behind a racing car. Its loudness, turns of the crank before it fires, loudness of the fuel pump when the key goes on */ \
-  X(stKind, 1) X(stVol, 1) X(stTurns, 2.5) X(prime, 0.5)
+  X(stKind, 1) X(stVol, 1) X(stTurns, 2.5) X(prime, 0.5) /* the voice of the exhaust: 0 as made, 1 valves open, 2 modified */ X(pipeKind, 0)

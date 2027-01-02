@@ -106,9 +106,9 @@ export const PIPES = ['stock', 'open', 'tuned'];
 export function pipeWork(p, at, cc) {
   if (p.evKw > 0) return p;                         // nothing comes out of an electric motor
   const oil = p.fuel === 2, up = p.mufType > 0.5 ? 1.7 : 1, can = 2 * Math.sqrt(cc / 2000), edge = p.edge ?? 1, q = { ...p, loud: 1 };
-  if (at === 'open') Object.assign(q, { mufVol: r(p.mufVol * 0.45, 0.01), mufAbs: r(p.mufAbs * 0.4, 0.01), mufType: 0, edge: r(edge * 0.9, 0.01), pops: oil ? 0 : Math.max(p.pops, 0.55), loud: r(1.25 * up, 0.01) });
+  if (at === 'open') Object.assign(q, { pipeKind: 1, mufVol: r(p.mufVol * 0.45, 0.01), mufAbs: r(p.mufAbs * 0.4, 0.01), mufType: 0, edge: r(edge * 0.9, 0.01), pops: oil ? 0 : Math.max(p.pops, 0.55), loud: r(1.75 * up, 0.01) });
   // what a good exhaust maker does: pipes of equal length, the two banks joined in an X, a wider pipe and a small silencer that takes away the noise and leaves the notes. Louder and fuller, not rougher
-  if (at === 'tuned') Object.assign(q, { mufVol: r(Math.max(can * 0.4, 1), 0.01), mufAbs: 0.3, mufType: 0, priUneven: r((p.priUneven ?? 0) * 0.25, 0.001), spread: r((p.spread ?? 1) * 0.55, 0.001), cross: p.exMode === 2 ? 2 : p.cross, tailDia: r(p.tailDia * 1.08, 0.1), edge: r(edge * 0.75, 0.01), pops: oil ? 0 : Math.max(Math.min(p.pops, 0.55), 0.45), loud: r(1.6 * up, 0.01) });
+  if (at === 'tuned') Object.assign(q, { pipeKind: 2, mufVol: r(Math.max(can * 0.4, 1), 0.01), mufAbs: 0.3, mufType: 0, priUneven: r((p.priUneven ?? 0) * 0.25, 0.001), spread: r((p.spread ?? 1) * 0.55, 0.001), cross: p.exMode === 2 ? 2 : p.cross, tailDia: r(p.tailDia * 1.08, 0.1), edge: r(edge * 0.75, 0.01), pops: oil ? 0 : Math.max(Math.min(p.pops, 0.55), 0.45), loud: r(1.6 * up, 0.01) });
   return q;
 }
 
