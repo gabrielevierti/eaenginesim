@@ -164,6 +164,20 @@ struct Svf { float a, b; inline float bp(float x, float w, float d) { b += w * a
 
 // How uneven the bangs of an ordinary engine are, and how its silencer lets them through. Set by comparing with recordings of a
 // real four: the notes between the firing notes stand 15 to 20 dB below them there, and only 40 to 50 in a perfect engine.
+#ifndef EX_A
+#define EX_A 7.0f       // open exhaust: how steep the front of a beat is
+#define EX_B 0.5f       // how much of the boom it loses
+#define EX_C 0.9f      // how much rasp
+#define EX_D 0.5f       // modified exhaust: how much the pipe is excited by the beat
+#define EX_E 1.4f       // the two notes of its body
+#define EX_G 0.4f
+#define EX_H 0.45f
+#define EX_P 520
+#define EX_Q 950
+#define EX_R 2000.0f
+#define EX_S 1100
+#define EX_F 1.2f
+#endif
 #ifndef GR_A
 #define GR_A 0.34f      // loudness, always the same for each cylinder
 #define GR_B 0.13f      // loudness, new at every bang
@@ -243,7 +257,7 @@ Bp dMode[DM]; float dAt[DC], dHow[DC], dWhere[DC], dBus[2], dHit[2], dRing, dTic
 float tame, dSoft, tick, clat, blockLp, blockHp, prevSeat[MAXCYL * 2], exNz[2], exN2[2], inLp, inNz, bovJet, bovPk, dpSum;
 float exFar[128]; unsigned farAt, farN; float farG;
 Grain grain[3]; float rough, grStep, grOut[MAXCYL], grLate[MAXCYL]; Bp grMid[2]; Svf shellNz[2]; float grMidK, grNz, shellK, shellF, shellT, shellP, shellE[2], shellL[2], shellQ[2], shellA[2], shellB[2];                         // one per exhaust line, one for the intake
-float exLine[2][64], exQ[2], exU[2], steepA, steepD, steepK, soundK, loudest; Shelf edge[3], fill[2], pvH[2]; Svf pvA[2][3]; int coarse;      // steep fronts and clarity
+float exLine[2][64], exQ[2], exU[2], steepA, steepD, steepK, soundK, loudest; Shelf edge[3], fill[2], pvH[2]; Svf pvA[2][4]; float pvE[2], pvL[2], pvB[2]; int pvK; int coarse;      // steep fronts and clarity
 unsigned exAt;
 
 void moveGas(int a, int b, float m) {    // m in kg/s, a -> b
@@ -572,7 +586,7 @@ void build1(float sampleRate, int keep) {
     grMidK = rough * GR_M; grNz = 1 + rough * GR_N; for (int k = 0; k < 2; k++) { grMid[k].set(GR_H, 0.6f, sr); grMid[k].z1 = grMid[k].z2 = 0; }
     for (int k = 0; k < 3; k++) { grain[k] = Grain(); grain[k].g = grain[k].g0 = grain[k].g1 = 1; grain[k].t = 1; }
     const float e = f_min(PV(edge), 2.0f); const int dull = (PV(mufType) > 0.5f) + (PV(forced) > 0.5f && PV(forced) < 1.5f);      // chambers and turbines take the bite away
-    for (int k = 0; k < 2; k++) edge[k].set(dull ? 2300.0f : 4200.0f, (6.0f + 4 * dull) * e, sr); edge[2].set(3200, 6 * e, sr); { const int pk = (int)(PV(pipeKind) + 0.5f); for (int k = 0; k < 2; k++) { pvH[k].set(pk == 1 ? 750.0f : pk == 2 ? 3200.0f : 1500.0f, pk == 1 ? 6.5f : pk == 2 ? -1.0f : -4.0f, sr); for (int j = 0; j < 3; j++) pvA[k][j] = Svf(); } }
+    for (int k = 0; k < 2; k++) edge[k].set(dull ? 2300.0f : 4200.0f, (6.0f + 4 * dull) * e, sr); edge[2].set(3200, 6 * e, sr); pvK = PV(evKw) > 0 ? -1 : (int)(PV(pipeKind) + 0.5f); { const float wool = PV(mufAbs) > 0.1f ? -10.0f : -2.5f; for (int k = 0; k < 2; k++) { pvH[k].set(pvK == 1 ? 750.0f : pvK == 2 ? EX_R : 560.0f, pvK == 1 ? 7.0f : pvK == 2 ? -8.0f : wool, sr); pvE[k] = pvL[k] = pvB[k] = 0; for (int j = 0; j < 4; j++) pvA[k][j] = Svf(); } }
     coarse = PV(cellMm) > 40; if (coarse) { steepK *= 1.8f; const float c = PV(cellMm) > 78 ? 1.35f : 1; for (int k = 0; k < 2; k++) fill[k].set(1700 / c, 11 * c, sr); }      // longer cells swallow the high notes: give them back
   }
   omega = 0; theta = 0; idleInt = PV(fuel) > 1.5f && PV(fuel) < 2.5f ? 0.15f : 0; overrun = 0; rpmF = rpmA = rpmS = 0; popWin = 0; idleAir = 0; thrEff = thrTo = 0; knockRet = 0; cut = cutFuel = limOn = limBang = 0; limT = limRet = limSkip = limAcc = 0; limThr = 1; running = 0; bovOpen = 0;
@@ -1570,10 +1584,19 @@ int run(int frames) {
       float near = 0.92f - 0.34f * (farG - 0.55f), wide = 0.44f + 0.3f * (farG - 0.55f);
       outEx[0][f] = raw[0] * near + far * wide * farG * 1.4f; outEx[1][f] = raw[0] * wide + far * near * (0.3f + 0.7f * farG);
     } else outEx[0][f] = outEx[1][f] = raw[0] * 0.72f;
-    // Three exhausts, three voices. As made, the wool in the silencer takes the top off. Valves open, the sound leaves straight from the collector: raw, bright, with a bark around 2 kHz.
-    // Modified, the lengths are chosen so that the pipe answers to the engine: the firing note, its octave and the half note under it ring out and climb with the revs, and the harsh top is gone. It sings instead of shouting
-    { const int pk = (int)(PV(pipeKind) + 0.5f); const float f1 = f_min(TAU * f_clamp(omega * 0.0795775f * ncyl, 45, 1500) * dt, 0.45f);
-      for (int k = 0; k < 2; k++) { float x = pvH[k].run(outEx[k][f]); if (pk == 1) x = 0.95f * x + 0.30f * pvA[k][0].bp(x, f_min(TAU * 2100 * dt, 0.9f), 0.7f); else if (pk == 2) x = 0.85f * x + 0.62f * pvA[k][0].bp(x, f1, 0.42f) + 0.68f * pvA[k][1].bp(x, 2 * f1, 0.42f) + 0.45f * pvA[k][2].bp(x, 0.5f * f1, 0.5f); outEx[k][f] = x; } }
+    // Three exhausts, three voices, each in a part of the sound of its own, so that even the loudspeaker of a phone tells them apart.
+    // As made: the wool in the silencer keeps what is above 500 Hz, and the low notes are left. Valves open: the front of every beat comes out as sharp as it is in the collector,
+    // and that is a rasp from 700 Hz up, with less boom under it. Modified: the pipe answers to the engine. The firing note and its octave ring out and climb with the revs, the body of the
+    // pipe sings between 400 and 1000 Hz, and the harsh top is gone
+    if (pvK >= 0) for (int k = 0; k < 2; k++) {
+      float x = outEx[k][f]; const float a = f_abs(x); pvE[k] += (a - pvE[k]) * f_min(dt * (a > pvE[k] ? 2500.0f : 9.0f), 1.0f); const float e = pvE[k] + 1e-9f;
+      if (pvK == 1) { const float s = e * f_tanh(EX_A * x / e); pvL[k] += (s - pvL[k]) * f_min(TAU * EX_S * dt, 1.0f); pvB[k] += (x - pvB[k]) * f_min(TAU * 170 * dt, 1.0f); x = pvH[k].run(x - EX_B * pvB[k]) + EX_C * (s - pvL[k]); }
+      else if (pvK == 2) {
+        const float f1 = f_min(TAU * f_clamp(omega * 0.0795775f * ncyl, 45, 1500) * dt, 0.45f), s = x + EX_D * e * f_tanh(3 * x / e);
+        x = pvH[k].run(EX_G * x + EX_H * pvA[k][0].bp(x, f1, 0.42f) + 0.6f * pvA[k][1].bp(x, 2 * f1, 0.42f) + EX_E * pvA[k][2].bp(s, f_min(TAU * EX_P * dt, 0.8f), 0.45f) + EX_F * pvA[k][3].bp(s, f_min(TAU * EX_Q * dt, 0.9f), 0.5f));
+      } else x = pvH[k].run(x);
+      outEx[k][f] = pvK && diesel ? 2.5f * x : x;      // a diesel rattles so much that a freer pipe must really shout to be heard
+    }
     inLp += (qIn * sr * micScale - inLp) * 0.8f; inNz += (noise() * nzS * vIn * 0.3f - inNz) * nik;
     outIn[f] = calm(2, (edge[2].run(inLp) + inNz) * grain[2].g) * qKick;
 
